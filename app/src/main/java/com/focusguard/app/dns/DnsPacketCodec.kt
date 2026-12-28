@@ -406,6 +406,68 @@ object DnsPacketCodec {
         return onesComplementChecksum(pseudo, 0, pseudo.size)
     }
 
+    /**
+     * Returns the minimum TTL (in seconds) across all answers in a cacheable NOERROR DNS response,
+     * clamped to [minTtlSeconds, maxTtlSeconds]. Returns 0 if the response is truncated, an error,
+     * has no answers, or cannot be safely parsed.
+     */
+    fun extractCacheableTtlSeconds(
+        dnsResponse: ByteArray,
+        minTtlSeconds: Int = 10,
+        maxTtlSeconds: Int = 300
+    ): Int {
+        if (dnsResponse.size < 12) return 0
+        val flags = u16(dnsResponse, 2)
+        val isResponse = (flags and 0x8000) != 0
+        val isTruncated = (flags and 0x0200) != 0
+        val rcode = flags and 0x000F
+        if (!isResponse || isTruncated || rcode != 0) return 0
+
+        val qdCount = u16(dnsResponse, 4)
+        val anCount = u16(dnsResponse, 6)
+        if (anCount == 0) return 0
+
+        var offset = 12
+        for (i in 0 until qdCount) {
+            val q = parseDomainName(dnsResponse, offset) ?: return 0
+            offset = q.second + 4
+            if (offset > dnsResponse.size) return 0
+        }
+
+        var minTtl = Long.MAX_VALUE
+        for (i in 0 until anCount) {
+            val name = parseDomainName(dnsResponse, offset) ?: return 0
+            offset = name.second
+            if (offset + 10 > dnsResponse.size) return 0
+            val ttl = u32(dnsResponse, offset + 4)
+            val rdLen = u16(dnsResponse, offset + 8)
+            offset += 10
+            if (offset + rdLen > dnsResponse.size) return 0
+            if (ttl < minTtl) minTtl = ttl
+            offset += rdLen
+        }
+        if (minTtl == Long.MAX_VALUE || minTtl <= 0L) return 0
+        return minTtl.coerceIn(minTtlSeconds.toLong(), maxTtlSeconds.toLong()).toInt()
+    }
+
+    /**
+     * Copies a cached DNS response payload and stamps the requester's 2-byte transaction ID.
+     */
+    fun rewriteTxId(cachedDnsPayload: ByteArray, queryDnsPayload: ByteArray): ByteArray {
+        val copy = cachedDnsPayload.copyOf()
+        if (copy.size >= 2 && queryDnsPayload.size >= 2) {
+            copy[0] = queryDnsPayload[0]
+            copy[1] = queryDnsPayload[1]
+        }
+        return copy
+    }
+
+    private fun u32(buf: ByteArray, offset: Int): Long =
+        ((buf[offset].toLong() and 0xFF) shl 24) or
+            ((buf[offset + 1].toLong() and 0xFF) shl 16) or
+            ((buf[offset + 2].toLong() and 0xFF) shl 8) or
+            (buf[offset + 3].toLong() and 0xFF)
+
     fun u16(buf: ByteArray, offset: Int): Int =
         ((buf[offset].toInt() and 0xFF) shl 8) or (buf[offset + 1].toInt() and 0xFF)
 

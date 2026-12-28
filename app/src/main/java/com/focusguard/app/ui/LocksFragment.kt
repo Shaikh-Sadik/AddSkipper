@@ -28,6 +28,7 @@ class LocksFragment : Fragment() {
     private lateinit var eventAdapter: EventLogAdapter
     private var currentFilter: EventType? = null
     private var lastEventSignature: String = ""
+    private var lastLocksWereEmpty: Boolean? = null
     private val handler = Handler(Looper.getMainLooper())
 
     private val ticker = object : Runnable {
@@ -96,9 +97,14 @@ class LocksFragment : Fragment() {
     private fun refreshLocksAndEvents() {
         val app = requireActivity().application as FocusGuardApp
         val locks = app.appLockManager.getActiveLocks()
-        lockAdapter.submit(locks)
-        binding.tvNoLocks.visibility = if (locks.isEmpty()) View.VISIBLE else View.GONE
-        binding.rvLockedApps.visibility = if (locks.isEmpty()) View.GONE else View.VISIBLE
+        if (locks.isNotEmpty() || lastLocksWereEmpty != true) {
+            lockAdapter.submit(locks)
+        }
+        if (lastLocksWereEmpty != locks.isEmpty()) {
+            lastLocksWereEmpty = locks.isEmpty()
+            binding.tvNoLocks.visibility = if (locks.isEmpty()) View.VISIBLE else View.GONE
+            binding.rvLockedApps.visibility = if (locks.isEmpty()) View.GONE else View.VISIBLE
+        }
 
         val events = app.eventLogs.list(currentFilter)
         val sig = "${currentFilter?.name ?: "ALL"}:${events.size}:${events.firstOrNull()?.timestampMs ?: 0L}"

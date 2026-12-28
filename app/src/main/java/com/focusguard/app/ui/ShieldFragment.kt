@@ -27,6 +27,10 @@ class ShieldFragment : Fragment(), RefreshableFragment {
     private val binding get() = _binding!!
     private val handler = Handler(Looper.getMainLooper())
     private var receiverRegistered = false
+    private var lastAdsCount = -1L
+    private var lastAdultCount = -1L
+    private var lastLocksCount = -1
+    private var lastQueriesCount = -1L
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -155,17 +159,34 @@ class ShieldFragment : Fragment(), RefreshableFragment {
             binding.tvPrivateDnsDetail.text = detail
         }
 
+        lastAdsCount = -1L
+        lastAdultCount = -1L
+        lastLocksCount = -1
+        lastQueriesCount = -1L
         refreshCounters()
         buildHealthRows()
     }
 
     private fun refreshCounters() {
         val app = requireActivity().application as FocusGuardApp
-        binding.tvAdsCount.text = app.prefs.adsBlockedCount.toString()
-        binding.tvAdultCount.text = app.prefs.adultBlockedCount.toString()
-        binding.tvLocksCount.text = app.appLockManager.getActiveLocks().size.toString()
-        if (AdBlockVpnService.isRunning) {
-            val qCount = app.prefs.totalQueriesCount
+        val ads = app.prefs.adsBlockedCount
+        val adult = app.prefs.adultBlockedCount
+        val locks = app.appLockManager.getActiveLocks().size
+        val qCount = app.prefs.totalQueriesCount
+        if (ads != lastAdsCount) {
+            lastAdsCount = ads
+            binding.tvAdsCount.text = ads.toString()
+        }
+        if (adult != lastAdultCount) {
+            lastAdultCount = adult
+            binding.tvAdultCount.text = adult.toString()
+        }
+        if (locks != lastLocksCount) {
+            lastLocksCount = locks
+            binding.tvLocksCount.text = locks.toString()
+        }
+        if (AdBlockVpnService.isRunning && qCount != lastQueriesCount) {
+            lastQueriesCount = qCount
             binding.tvHeroDetail.text = if (qCount == 0L) {
                 "Waiting for DNS queries — turn off Private DNS & Chrome Secure DNS if this stays 0"
             } else {

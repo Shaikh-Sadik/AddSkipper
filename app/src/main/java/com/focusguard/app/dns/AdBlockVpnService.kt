@@ -6,6 +6,7 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -39,23 +40,26 @@ class AdBlockVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var readerThread: Thread? = null
     private val workerPool = ThreadPoolExecutor(
-        4,
-        12,
-        30L,
+        2,
+        8,
+        20L,
         TimeUnit.SECONDS,
         ArrayBlockingQueue(64),
         ThreadFactory { r -> Thread(r, "fg-dns-worker").apply { isDaemon = true } },
         ThreadPoolExecutor.DiscardPolicy()
-    )
+    ).apply { allowCoreThreadTimeOut(true) }
     private val tunWriteLock = Any()
     private val lifecycleLock = Any()
     private val recentLogTimes = ConcurrentHashMap<String, Long>()
     private val safeSearchIpCache = ConcurrentHashMap<String, CachedIp>()
+    private val upstreamAddrCache = ConcurrentHashMap<String, InetAddress>()
+    private val dnsCache = DnsResponseCache(maxEntries = 512)
     private var lastNotifUpdateMs = 0L
 
     private lateinit var prefs: AppPrefs
     private lateinit var blocklist: BlocklistStore
     private lateinit var eventLogs: EventLogStore
+    private var powerManager: PowerManager? = null
 
     private data class CachedIp(val ipv4: ByteArray, val expiresAtMs: Long)
 
@@ -65,6 +69,8 @@ class AdBlockVpnService : VpnService() {
         prefs = app.prefs
         blocklist = app.blocklist
         eventLogs = app.eventLogs
+        powerManager = getSystemService(PowerManager::class.java)
+        activeInstance = this
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -76,6 +82,8 @@ class AdBlockVpnService : VpnService() {
             }
             ACTION_REFRESH -> {
                 blocklist.refreshCustomLists(prefs)
+                dnsCache.clear()
+                safeSearchIpCache.clear()
                 updateNotification()
                 return START_STICKY
             }
@@ -92,6 +100,7 @@ class AdBlockVpnService : VpnService() {
             updateNotification()
             return
         }
+        blocklist.ensureLoaded()
 
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -249,13 +258,21 @@ class AdBlockVpnService : VpnService() {
                         val dnsResp = DnsPacketCodec.buildSafeSearchDnsPayload(query, safeIp)
                         writePacket(output, DnsPacketCodec.wrapUdpResponse(query, dnsResp))
                     } else {
-                        forwardUpstream(query, output)
+                        forwardUpstream(query, activePreset(), null, output)
                     }
                 }
                 return
             }
             BlockVerdict.ALLOW -> {
-                workerPool.execute { forwardUpstream(query, output) }
+                val preset = activePreset()
+                val cacheKey = "${preset.id}|${query.domain}|${query.qType}|${query.qClass}"
+                val cached = dnsCache.get(cacheKey, System.currentTimeMillis())
+                if (cached != null) {
+                    val resp = DnsPacketCodec.rewriteTxId(cached, query.dnsPayload)
+                    writePacket(output, DnsPacketCodec.wrapUdpResponse(query, resp))
+                    return
+                }
+                workerPool.execute { forwardUpstream(query, preset, cacheKey, output) }
             }
         }
     }
@@ -274,12 +291,23 @@ class AdBlockVpnService : VpnService() {
         return ipv4
     }
 
-    private fun forwardUpstream(query: DnsPacketCodec.ParsedDnsPacket, output: FileOutputStream) {
-        val resp = queryUpstreamBytes(query.dnsPayload, activePreset()) ?: return
+    private fun forwardUpstream(
+        query: DnsPacketCodec.ParsedDnsPacket,
+        preset: DnsPreset,
+        cacheKey: String?,
+        output: FileOutputStream
+    ) {
+        val resp = queryUpstreamBytes(query.dnsPayload, preset) ?: return
         if (resp.size >= 12 &&
             resp[0] == query.dnsPayload[0] &&
             resp[1] == query.dnsPayload[1]
         ) {
+            if (cacheKey != null) {
+                val ttl = DnsPacketCodec.extractCacheableTtlSeconds(resp)
+                if (ttl > 0) {
+                    dnsCache.put(cacheKey, resp, ttl, System.currentTimeMillis())
+                }
+            }
             val wrapped = DnsPacketCodec.wrapUdpResponse(query, resp)
             writePacket(output, wrapped)
         }
@@ -310,7 +338,7 @@ class AdBlockVpnService : VpnService() {
                 return null
             }
             socket.soTimeout = UPSTREAM_TIMEOUT_MS
-            val addr = InetAddress.getByName(serverIp)
+            val addr = upstreamAddrCache.getOrPut(serverIp) { InetAddress.getByName(serverIp) }
             socket.send(DatagramPacket(payload, payload.size, addr, 53))
             val recvBuf = ByteArray(2048)
             val recvPkt = DatagramPacket(recvBuf, recvBuf.size)
@@ -350,8 +378,9 @@ class AdBlockVpnService : VpnService() {
 
     private fun maybeUpdateNotification() {
         if (!running.get()) return
+        if (powerManager?.isInteractive == false) return
         val now = System.currentTimeMillis()
-        if (now - lastNotifUpdateMs > 2500L) {
+        if (now - lastNotifUpdateMs > NOTIF_UPDATE_INTERVAL_MS) {
             lastNotifUpdateMs = now
             updateNotification()
         }
@@ -397,6 +426,7 @@ class AdBlockVpnService : VpnService() {
         }
         isRunning = false
         prefs.flushCounters()
+        eventLogs.flush()
         closeVpnInterfaceOnce()
         readerThread?.interrupt()
         readerThread = null
@@ -418,7 +448,11 @@ class AdBlockVpnService : VpnService() {
     override fun onDestroy() {
         running.set(false)
         isRunning = false
+        activeInstance = null
         prefs.flushCounters()
+        eventLogs.flush()
+        dnsCache.clear()
+        safeSearchIpCache.clear()
         closeVpnInterfaceOnce()
         workerPool.shutdownNow()
         sendStatusBroadcast()
@@ -440,12 +474,16 @@ class AdBlockVpnService : VpnService() {
         private const val VIRTUAL_DNS_V4 = "10.111.222.1"
         private const val VPN_ADDR_V6 = "fd00:111:222::2"
         private const val VIRTUAL_DNS_V6 = "fd00:111:222::1"
-        private const val UPSTREAM_TIMEOUT_MS = 2800
+        private const val UPSTREAM_TIMEOUT_MS = 1800
+        private const val NOTIF_UPDATE_INTERVAL_MS = 10_000L
 
         const val ACTION_START = "com.focusguard.app.vpn.START"
         const val ACTION_STOP = "com.focusguard.app.vpn.STOP"
         const val ACTION_REFRESH = "com.focusguard.app.vpn.REFRESH"
         const val ACTION_STATUS_CHANGED = "com.focusguard.app.vpn.STATUS_CHANGED"
+
+        @Volatile
+        private var activeInstance: AdBlockVpnService? = null
 
         @Volatile
         var isRunning: Boolean = false
@@ -454,5 +492,12 @@ class AdBlockVpnService : VpnService() {
         @Volatile
         var lastError: String? = null
             private set
+
+        fun trimMemory() {
+            activeInstance?.let {
+                it.dnsCache.clear()
+                it.safeSearchIpCache.clear()
+            }
+        }
     }
 }

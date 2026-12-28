@@ -7,6 +7,7 @@ import com.focusguard.app.alarm.ParagraphDifficulty
 import com.focusguard.app.alarm.SpeechMatcher
 import com.focusguard.app.dns.BlocklistStore
 import com.focusguard.app.dns.DnsPacketCodec
+import com.focusguard.app.dns.DnsResponseCache
 import com.focusguard.app.guard.AppLockEntry
 import com.focusguard.app.guard.ContentDetector
 import com.focusguard.app.guard.DeviceOwnerHelper
@@ -49,6 +50,7 @@ object CoreLogicTest {
         testSocialGuardAndStrikeTracker()
         testExternalAlarmDetector()
         testTamperGuardDetector()
+        testDnsCacheAndTtl()
 
         println("\nSummary: $passed passed, $failed failed")
         if (failed > 0) {
@@ -563,5 +565,54 @@ object CoreLogicTest {
             "Device Owner refuses hiding critical/payment apps",
             !DeviceOwnerHelper.canHidePackage("com.google.android.apps.nbu.paisa.user", own, isCriticalOrPayment = true)
         )
+    }
+
+    private fun testDnsCacheAndTtl() {
+        val rawQ = DnsPacketCodec.buildSimpleAQuery("example.com", txId = 0x1234)
+        val parsedQ = DnsPacketCodec.parseUdpDnsQuery(
+            wrapIpv4UdpQuery(rawQ, byteArrayOf(10, 0, 0, 2), byteArrayOf(10, 0, 0, 1), 54321),
+            28 + rawQ.size
+        )!!
+        val resp60 = DnsPacketCodec.buildSafeSearchDnsPayload(parsedQ, byteArrayOf(93.toByte(), 184.toByte(), 216.toByte(), 34))
+        // buildSafeSearchDnsPayload uses TTL=300
+        check(
+            "Extracts valid positive DNS answer TTL clamped to max",
+            DnsPacketCodec.extractCacheableTtlSeconds(resp60, minTtlSeconds = 10, maxTtlSeconds = 120) == 120
+        )
+
+        val nxDomain = resp60.copyOf().also { it[3] = ((it[3].toInt() and 0xF0) or 3).toByte() }
+        check(
+            "Rejects NXDOMAIN from DNS cache TTL extraction",
+            DnsPacketCodec.extractCacheableTtlSeconds(nxDomain) == 0
+        )
+
+        val truncated = resp60.copyOf().also { it[2] = (it[2].toInt() or 0x02).toByte() }
+        check(
+            "Rejects truncated DNS response from cache TTL extraction",
+            DnsPacketCodec.extractCacheableTtlSeconds(truncated) == 0
+        )
+
+        val newQuery = DnsPacketCodec.buildSimpleAQuery("example.com", txId = 0xBEEF)
+        val rewritten = DnsPacketCodec.rewriteTxId(resp60, newQuery)
+        check(
+            "Rewrites DNS TX ID without mutating cached payload",
+            (rewritten[0].toInt() and 0xFF) == 0xBE &&
+                (rewritten[1].toInt() and 0xFF) == 0xEF &&
+                (resp60[0].toInt() and 0xFF) == 0x12
+        )
+
+        val cache = DnsResponseCache(maxEntries = 2)
+        cache.put("a", resp60, ttlSeconds = 0, nowMs = 1_000L)
+        check("Cache ignores non-positive TTL", cache.size() == 0)
+
+        cache.put("a", resp60, ttlSeconds = 10, nowMs = 1_000L)
+        cache.put("b", resp60, ttlSeconds = 10, nowMs = 1_000L)
+        check("Cache returns hit before expiry", cache.get("a", 5_000L) != null)
+        // Touching "a" made "b" LRU, so inserting "c" must evict "b"
+        cache.put("c", resp60, ttlSeconds = 10, nowMs = 5_000L)
+        check("Cache evicts least-recently-used entry when bounded", cache.size() == 2 && cache.get("b", 5_000L) == null)
+        check("Cache expires stale entry cleanly", cache.get("a", 12_000L) == null)
+        cache.clear()
+        check("Cache clear empties all entries", cache.size() == 0)
     }
 }

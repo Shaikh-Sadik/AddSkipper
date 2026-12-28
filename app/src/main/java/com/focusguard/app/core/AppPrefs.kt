@@ -171,6 +171,6 @@ class AppPrefs(context: Context) {
         private const val KEY_LAST_LIST_UPDATE = "last_list_update_ms"
         private const val KEY_CUSTOM_BLOCK = "custom_blocked_domains"
         private const val KEY_CUSTOM_ALLOW = "custom_allowed_domains"
-        private const val COUNTER_FLUSH_INTERVAL_MS = 2_000L
+        private const val COUNTER_FLUSH_INTERVAL_MS = 15_000L
     }
 }

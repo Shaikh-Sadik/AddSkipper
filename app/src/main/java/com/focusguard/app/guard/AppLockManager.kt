@@ -118,6 +118,20 @@ class AppLockManager(private val context: Context) {
         return result
     }
 
+    fun hasActiveLocks(): Boolean {
+        val nowWall = System.currentTimeMillis()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val bootCount = currentBootCount()
+        synchronized(lock) {
+            ensureLoaded()
+            if (locks.isEmpty()) return false
+            for (entry in locks.values) {
+                if (entry.remainingMs(nowWall, nowElapsed, bootCount) > 0L) return true
+            }
+            return false
+        }
+    }
+
     fun getActiveLocks(): List<AppLockEntry> {
         val nowWall = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()

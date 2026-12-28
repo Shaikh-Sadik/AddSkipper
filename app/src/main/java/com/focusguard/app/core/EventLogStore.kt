@@ -3,6 +3,9 @@ package com.focusguard.app.core
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class EventType(val label: String) {
     AD("AD"),
@@ -22,9 +25,16 @@ class EventLogStore(context: Context) {
     private val sp = context.getSharedPreferences("focusguard_events", Context.MODE_PRIVATE)
     private val lock = Any()
     private val cache = ArrayList<GuardEvent>(MAX_EVENTS)
+    private val flushScheduled = AtomicBoolean(false)
+    private val writer = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "fg-log-writer").apply { isDaemon = true }
+    }
 
     @Volatile
     private var loaded = false
+
+    @Volatile
+    private var dirty = false
 
     private fun ensureLoaded() {
         if (loaded) return
@@ -56,8 +66,9 @@ class EventLogStore(context: Context) {
             if (cache.size > MAX_EVENTS) {
                 cache.subList(MAX_EVENTS, cache.size).clear()
             }
-            persistLocked()
+            dirty = true
         }
+        scheduleFlush()
     }
 
     fun list(filter: EventType? = null): List<GuardEvent> = synchronized(lock) {
@@ -68,12 +79,37 @@ class EventLogStore(context: Context) {
     fun clear() = synchronized(lock) {
         cache.clear()
         loaded = true
+        dirty = false
         sp.edit().remove(KEY_EVENTS).apply()
     }
 
-    private fun persistLocked() {
+    fun flush() {
+        val snapshot: List<GuardEvent>? = synchronized(lock) {
+            if (!dirty) return@synchronized null
+            dirty = false
+            cache.toList()
+        }
+        if (snapshot != null) {
+            persistSnapshot(snapshot)
+        }
+    }
+
+    private fun scheduleFlush() {
+        if (flushScheduled.compareAndSet(false, true)) {
+            runCatching {
+                writer.schedule({
+                    flushScheduled.set(false)
+                    flush()
+                }, FLUSH_DELAY_MS, TimeUnit.MILLISECONDS)
+            }.onFailure {
+                flushScheduled.set(false)
+            }
+        }
+    }
+
+    private fun persistSnapshot(snapshot: List<GuardEvent>) {
         val arr = JSONArray()
-        for (e in cache) {
+        for (e in snapshot) {
             arr.put(
                 JSONObject()
                     .put("ts", e.timestampMs)
@@ -88,5 +124,6 @@ class EventLogStore(context: Context) {
     companion object {
         private const val KEY_EVENTS = "events_json"
         private const val MAX_EVENTS = 250
+        private const val FLUSH_DELAY_MS = 10_000L
     }
 }

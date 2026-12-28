@@ -31,11 +31,28 @@ class BlocklistStore(private val context: Context) {
     )
 
     private val snapshot = AtomicReference(Snapshot(emptySet(), emptySet(), emptySet(), emptySet()))
+    private val loadLock = Any()
+
+    @Volatile
+    private var loaded = false
 
     val adDomainCount: Int get() = snapshot.get().ads.size
     val adultDomainCount: Int get() = snapshot.get().adult.size
 
+    fun ensureLoaded() {
+        if (loaded) return
+        synchronized(loadLock) {
+            if (!loaded) loadAllLocked()
+        }
+    }
+
     fun loadAll() {
+        synchronized(loadLock) {
+            loadAllLocked()
+        }
+    }
+
+    private fun loadAllLocked() {
         val prefs = AppPrefs(context)
         val ads = HashSet<String>(1024)
         val adult = HashSet<String>(1024)
@@ -57,6 +74,7 @@ class BlocklistStore(private val context: Context) {
         val customAllow = prefs.customAllowedDomains.mapNotNull { normalizeDomain(it) }.toSet()
 
         snapshot.set(Snapshot(ads, adult, customBlock, customAllow))
+        loaded = true
     }
 
     fun refreshCustomLists(prefs: AppPrefs) {
@@ -136,6 +154,7 @@ class BlocklistStore(private val context: Context) {
             "google.com.sa", "www.google.com.sa"
         )
 
+        private val WHITESPACE_REGEX = Regex("\\s+")
         private val DOMAIN_REGEX = Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
 
         fun isGoogleSearchDomain(domain: String): Boolean = domain in GOOGLE_SEARCH_DOMAINS
@@ -188,7 +207,7 @@ class BlocklistStore(private val context: Context) {
         fun parseHostsLine(rawLine: String): String? {
             val noComment = rawLine.substringBefore('#').trim()
             if (noComment.isEmpty()) return null
-            val parts = noComment.split(Regex("\\s+"))
+            val parts = noComment.split(WHITESPACE_REGEX)
             val candidate = if (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::1") {
                 if (parts.size < 2) return null
                 parts[1]

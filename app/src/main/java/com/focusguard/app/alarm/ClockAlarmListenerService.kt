@@ -37,6 +37,11 @@ class ClockAlarmListenerService : NotificationListenerService() {
         if (pkg == packageName) return
 
         val n = sbn.notification ?: return
+        val isKnownClock = SystemSafety.isClockApp(pkg)
+        val isAlarmCategory = n.category == Notification.CATEGORY_ALARM
+        // Fast path: ignore non-Clock, non-alarm notifications without touching extras or actions
+        if (!isKnownClock && !isAlarmCategory) return
+
         val extras = n.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
@@ -46,8 +51,8 @@ class ClockAlarmListenerService : NotificationListenerService() {
         val isFiring = ExternalAlarmDetector.isRingingAlarmNotification(
             pkg = pkg,
             ownPkg = packageName,
-            isKnownClockPkg = SystemSafety.isClockApp(pkg),
-            isAlarmCategory = n.category == Notification.CATEGORY_ALARM,
+            isKnownClockPkg = isKnownClock,
+            isAlarmCategory = isAlarmCategory,
             isOngoing = sbn.isOngoing || (n.flags and Notification.FLAG_ONGOING_EVENT) != 0,
             channelId = n.channelId.orEmpty(),
             title = title,

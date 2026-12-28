@@ -192,7 +192,10 @@ object SystemSafety {
 
     private fun refreshDynamicSafeIfNeeded(context: Context) {
         val now = System.currentTimeMillis()
-        if (now - lastCacheMs > 60_000L || cachedDynamicSafe.isEmpty()) {
+        if (now - lastCacheMs <= DYNAMIC_SAFE_CACHE_TTL_MS && cachedDynamicSafe.isNotEmpty()) return
+        synchronized(this) {
+            val recheck = System.currentTimeMillis()
+            if (recheck - lastCacheMs <= DYNAMIC_SAFE_CACHE_TTL_MS && cachedDynamicSafe.isNotEmpty()) return
             val safe = HashSet<String>()
             val launchersSet = HashSet<String>()
             val pm = context.packageManager
@@ -212,9 +215,11 @@ object SystemSafety {
 
             cachedHomeLaunchers = launchersSet
             cachedDynamicSafe = safe
-            lastCacheMs = now
+            lastCacheMs = recheck
         }
     }
+
+    private const val DYNAMIC_SAFE_CACHE_TTL_MS = 5L * 60L * 1000L
 
     fun isBrowser(pkg: String): Boolean {
         val lower = pkg.lowercase()

@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import com.focusguard.app.alarm.AlarmScheduler
 import com.focusguard.app.core.AppPrefs
 import com.focusguard.app.core.EventLogStore
+import com.focusguard.app.dns.AdBlockVpnService
 import com.focusguard.app.dns.BlocklistStore
 import com.focusguard.app.guard.AppLockManager
 import com.focusguard.app.guard.DeviceOwnerHelper
@@ -27,15 +28,22 @@ class FocusGuardApp : Application() {
         prefs = AppPrefs(this)
         eventLogs = EventLogStore(this)
         blocklist = BlocklistStore(this)
-        blocklist.loadAll()
         appLockManager = AppLockManager(this)
         createNotificationChannels()
         AlarmScheduler.rescheduleAllEnabled(this)
         Thread({
+            runCatching { blocklist.loadAll() }
             runCatching { DeviceOwnerHelper.reconcileHiddenApps(this, appLockManager.getActiveLocks()) }
-        }, "fg-do-reconcile").apply {
+        }, "fg-startup-init").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            AdBlockVpnService.trimMemory()
         }
     }
 

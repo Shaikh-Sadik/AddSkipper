@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
@@ -27,12 +28,15 @@ class GuardAccessibilityService : AccessibilityService() {
     private lateinit var blocklist: BlocklistStore
     private lateinit var lockManager: AppLockManager
     private lateinit var eventLogs: EventLogStore
+    private var powerManager: PowerManager? = null
 
     private val strikeTracker = SocialStrikeTracker()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val recentBounceLogTimes = HashMap<String, Long>()
 
     private var lastScanTimeMs = 0L
+    private var lastMultiWindowScanMs = 0L
+    private var lastTamperScanMs = 0L
     private var lastLockOverlayMs = 0L
     private var lastLockedPkg = ""
     private var lastSocialBounceMs = 0L
@@ -46,27 +50,33 @@ class GuardAccessibilityService : AccessibilityService() {
         blocklist = app.blocklist
         lockManager = app.appLockManager
         eventLogs = app.eventLogs
+        powerManager = getSystemService(PowerManager::class.java)
         isConnected = true
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         isConnected = false
+        mainHandler.removeCallbacksAndMessages(null)
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         isConnected = false
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        if (powerManager?.isInteractive == false) return
         eventsSeen++
         val pkg = event.packageName?.toString() ?: return
+        val eventType = event.eventType
 
         // 0. Pre-launch block: tapping a locked app's icon on the Home screen / app drawer
         //    opens LockOverlayActivity immediately before the locked app can start.
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+        if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+            lockManager.hasActiveLocks() &&
             SystemSafety.isHomeLauncher(this, pkg)
         ) {
             val activeLocks = lockManager.getActiveLocks()
@@ -91,9 +101,15 @@ class GuardAccessibilityService : AccessibilityService() {
         // 0b. Anti-uninstall guard: blocks FocusGuard's own Uninstall / Force Stop / Clear Data /
         //     Deactivate Admin / Disable Accessibility screens when Always-On OR during a 24h lock.
         val tamperGuardActive = prefs.antiUninstallAlways ||
-            (prefs.antiUninstallDuringLock && lockManager.getActiveLocks().isNotEmpty())
+            (prefs.antiUninstallDuringLock && lockManager.hasActiveLocks())
         if (tamperGuardActive && TamperGuardDetector.isSettingsOrInstallerPackage(pkg)) {
-            if (detectAndBlockSelfTamper(pkg)) return
+            val nowTamper = System.currentTimeMillis()
+            val immediateTamper = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
+            if (immediateTamper || nowTamper - lastTamperScanMs >= TAMPER_SCAN_INTERVAL_MS) {
+                lastTamperScanMs = nowTamper
+                if (detectAndBlockSelfTamper(pkg)) return
+            }
         }
 
         if (SystemSafety.isCriticalSystemOrSelf(this, pkg)) return
@@ -116,7 +132,7 @@ class GuardAccessibilityService : AccessibilityService() {
         // Direct text-change events catch typed search queries immediately.
         // In non-browser apps, restrict to search-bar view IDs (or search-hinted fields on social apps)
         // so Notes/Docs/comments aren't locked.
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && !event.isPassword && prefs.lockBrowsersOnAdultSearch) {
+        if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && !event.isPassword && prefs.lockBrowsersOnAdultSearch) {
             val shouldInspectText = if (isBrowser) {
                 true
             } else {
@@ -143,8 +159,13 @@ class GuardAccessibilityService : AccessibilityService() {
             }
         }
 
+        // Only traverse full window trees on browsers & social apps — keeps games, YouTube,
+        // Photos, Maps, and everyday apps at zero window-scan CPU/IPC overhead.
+        if (!isBrowser && !isSocial) return
+
         // Immediately inspect window-state event text/description on social apps (dialogs, popups, headers)
-        if (isSocial && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (isSocial && isWindowChange) {
             val eventText = (event.text.joinToString(" ") + " " + (event.contentDescription ?: "")).trim()
             if (eventText.length >= 3) {
                 ContentDetector.inspectSocialContent(eventText) { blocklist.isAdultDomain(it) }?.let { hit ->
@@ -157,20 +178,30 @@ class GuardAccessibilityService : AccessibilityService() {
         // Throttled visible-window inspection for URL bars, search queries, and Reddit/X NSFW gates.
         // Always scan immediately on window-state changes so dialogs aren't skipped by a spinner event.
         val now = System.currentTimeMillis()
-        val isWindowChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         if (!isWindowChange && now - lastScanTimeMs < SCAN_INTERVAL_MS) return
         lastScanTimeMs = now
 
-        val rootsToScan = collectCandidateRoots(pkg)
+        // Multi-window IPC (catching separate modal sheets/popups) runs immediately on window
+        // changes / clicks, or periodically on social apps — never on every scroll tick.
+        val includeOtherWindows = isWindowChange ||
+            eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            (isSocial && now - lastMultiWindowScanMs >= MULTI_WINDOW_INTERVAL_MS)
+        if (includeOtherWindows) {
+            lastMultiWindowScanMs = now
+        }
+
+        val rootsToScan = collectCandidateRoots(pkg, includeOtherWindows)
         if (rootsToScan.isEmpty()) return
         try {
             for (root in rootsToScan) {
                 val rootPkg = root.packageName?.toString() ?: pkg
-                if (SystemSafety.isCriticalSystemOrSelf(this, rootPkg)) continue
-                if (SystemSafety.isPaymentOrMessagingApp(rootPkg)) continue
+                if (rootPkg != pkg) {
+                    if (SystemSafety.isCriticalSystemOrSelf(this, rootPkg)) continue
+                    if (SystemSafety.isPaymentOrMessagingApp(rootPkg)) continue
+                }
 
-                val rootIsBrowser = SystemSafety.isBrowser(rootPkg)
-                val rootIsSocial = prefs.socialGuardEnabled && SystemSafety.isSocialApp(rootPkg)
+                val rootIsBrowser = if (rootPkg == pkg) isBrowser else SystemSafety.isBrowser(rootPkg)
+                val rootIsSocial = if (rootPkg == pkg) isSocial else (prefs.socialGuardEnabled && SystemSafety.isSocialApp(rootPkg))
                 val detection = scanWindow(root, rootIsBrowser, rootIsSocial) ?: continue
                 if (detection.reason.isSoftSocialBounce) {
                     handleSocialBounce(rootPkg, detection)
@@ -189,10 +220,14 @@ class GuardAccessibilityService : AccessibilityService() {
      * Collects interactive application windows (catches modal bottom sheets / 18+ popup dialogs
      * on Reddit & X that live in a separate window from rootInActiveWindow).
      */
-    private fun collectCandidateRoots(fallbackPkg: String): List<AccessibilityNodeInfo> {
+    private fun collectCandidateRoots(
+        fallbackPkg: String,
+        includeOtherWindows: Boolean = true
+    ): List<AccessibilityNodeInfo> {
         val out = ArrayList<AccessibilityNodeInfo>(3)
         val active = rootInActiveWindow
         if (active != null) out.add(active)
+        if (!includeOtherWindows) return out
 
         runCatching {
             val winList = windows ?: return@runCatching
@@ -398,6 +433,9 @@ class GuardAccessibilityService : AccessibilityService() {
         val logKey = "$pkg:${result.reason.name}"
         val lastLog = recentBounceLogTimes[logKey] ?: 0L
         if (now - lastLog > 10_000L) {
+            if (recentBounceLogTimes.size > 100) {
+                recentBounceLogTimes.entries.removeIf { now - it.value > 60_000L }
+            }
             recentBounceLogTimes[logKey] = now
             eventLogs.record(
                 EventType.ADULT,
@@ -463,7 +501,9 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val SCAN_INTERVAL_MS = 250L
+        private const val SCAN_INTERVAL_MS = 450L
+        private const val MULTI_WINDOW_INTERVAL_MS = 1200L
+        private const val TAMPER_SCAN_INTERVAL_MS = 200L
         private const val SOCIAL_BOUNCE_COOLDOWN_MS = 1200L
         private const val MAX_NODES = 80
         private const val MAX_BROWSER_NODES = 220
