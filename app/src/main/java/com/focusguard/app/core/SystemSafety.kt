@@ -284,9 +284,24 @@ object SystemSafety {
     }
 
     /**
-     * Detects Android Private DNS (DNS-over-TLS). When active, Android bypasses local VpnService DNS.
+     * Detects Android Private DNS (DNS-over-TLS).
+     * Both "opportunistic" (Automatic, the Android 9-14 default) and custom "hostname" modes
+     * can bypass local VpnService UDP/53 DNS filtering.
      */
+    fun privateDnsMode(context: Context): String {
+        val raw = runCatching {
+            Settings.Global.getString(context.contentResolver, "private_dns_mode")
+        }.getOrNull().orEmpty().lowercase()
+        if (raw.isNotEmpty()) return raw
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return "off"
+        val network = cm.activeNetwork ?: return "off"
+        val lp = cm.getLinkProperties(network) ?: return "off"
+        return if (lp.isPrivateDnsActive) "hostname" else "off"
+    }
+
     fun isPrivateDnsActive(context: Context): Boolean {
+        val mode = privateDnsMode(context)
+        if (mode == "hostname" || mode == "opportunistic") return true
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
         val lp = cm.getLinkProperties(network) ?: return false

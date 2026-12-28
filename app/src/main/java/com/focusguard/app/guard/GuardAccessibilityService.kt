@@ -46,10 +46,22 @@ class GuardAccessibilityService : AccessibilityService() {
         blocklist = app.blocklist
         lockManager = app.appLockManager
         eventLogs = app.eventLogs
+        isConnected = true
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        isConnected = false
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        isConnected = false
+        super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        eventsSeen++
         val pkg = event.packageName?.toString() ?: return
 
         // 0. Pre-launch block: tapping a locked app's icon on the Home screen / app drawer
@@ -207,8 +219,16 @@ class GuardAccessibilityService : AccessibilityService() {
         queue.add(root to 0)
         var visited = 0
         var softBounceHit: DetectionResult? = null
-        val maxNodes = if (isSocial) MAX_SOCIAL_NODES else MAX_NODES
-        val maxDepth = if (isSocial) MAX_SOCIAL_DEPTH else MAX_DEPTH
+        val maxNodes = when {
+            isSocial -> MAX_SOCIAL_NODES
+            isBrowser -> MAX_BROWSER_NODES
+            else -> MAX_NODES
+        }
+        val maxDepth = when {
+            isSocial -> MAX_SOCIAL_DEPTH
+            isBrowser -> MAX_BROWSER_DEPTH
+            else -> MAX_DEPTH
+        }
 
         try {
             while (queue.isNotEmpty() && visited < maxNodes) {
@@ -217,8 +237,8 @@ class GuardAccessibilityService : AccessibilityService() {
                 try {
                     visited++
                     if (depth > maxDepth || node.isPassword) continue
-                    // Skip invisible recycled/off-screen nodes on social apps so we don't waste budget
-                    if (isSocial && !isRoot && !node.isVisibleToUser) continue
+                    // Skip invisible recycled/off-screen nodes on browsers & social apps so we don't waste budget
+                    if ((isSocial || isBrowser) && !isRoot && !node.isVisibleToUser) continue
 
                     val viewId = node.viewIdResourceName?.lowercase().orEmpty()
                     val text = node.text?.toString().orEmpty()
@@ -432,20 +452,33 @@ class GuardAccessibilityService : AccessibilityService() {
             putExtra(LockOverlayActivity.EXTRA_LABEL, entry.appLabel)
             putExtra(LockOverlayActivity.EXTRA_REASON, entry.reason)
         }
-        runCatching { startActivity(intent) }
+        // Short delay lets Home transition finish so OEM launchers don't swallow LockOverlayActivity
+        mainHandler.postDelayed({
+            runCatching { startActivity(intent) }
+        }, 120L)
     }
 
     override fun onInterrupt() {
-        // No persistent resources to release
+        isConnected = false
     }
 
     companion object {
         private const val SCAN_INTERVAL_MS = 250L
         private const val SOCIAL_BOUNCE_COOLDOWN_MS = 1200L
-        private const val MAX_NODES = 70
+        private const val MAX_NODES = 80
+        private const val MAX_BROWSER_NODES = 220
         private const val MAX_SOCIAL_NODES = 320
-        private const val MAX_DEPTH = 10
+        private const val MAX_DEPTH = 12
+        private const val MAX_BROWSER_DEPTH = 22
         private const val MAX_SOCIAL_DEPTH = 26
+
+        @Volatile
+        var isConnected: Boolean = false
+            private set
+
+        @Volatile
+        var eventsSeen: Long = 0L
+            private set
 
         private val URL_BAR_HINTS = listOf(
             "url_bar", "location_bar", "omnibox", "address_bar",

@@ -111,27 +111,64 @@ class AdBlockVpnService : VpnService() {
             .addAddress(VPN_ADDR_V4, 30)
             .addDnsServer(VIRTUAL_DNS_V4)
             .addRoute(VIRTUAL_DNS_V4, 32)
-            .addAddress(VPN_ADDR_V6, 126)
-            .addDnsServer(VIRTUAL_DNS_V6)
-            .addRoute(VIRTUAL_DNS_V6, 128)
             .setBlocking(true)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { builder.setMetered(false) }
+        }
+        runCatching { builder.setUnderlyingNetworks(null) }
+
+        // Add IPv6 virtual DNS only if supported; fall back to IPv4-only if establish fails
+        val ipv6Added = runCatching {
+            builder.addAddress(VPN_ADDR_V6, 126)
+                .addDnsServer(VIRTUAL_DNS_V6)
+                .addRoute(VIRTUAL_DNS_V6, 128)
+            true
+        }.getOrDefault(false)
 
         // Exclude FocusGuard itself so manual hosts updates never loop
         runCatching { builder.addDisallowedApplication(packageName) }
 
-        val pfd = runCatching { builder.establish() }.getOrElse { e ->
-            Log.e(TAG, "Failed to establish VPN", e)
-            stopSelf()
-            return
+        var establishError: String? = null
+        var pfd = runCatching { builder.establish() }.getOrElse { e ->
+            establishError = e.message ?: e.javaClass.simpleName
+            Log.e(TAG, "Failed to establish dual-stack VPN", e)
+            null
+        }
+
+        // Retry IPv4-only if IPv6 setup broke establish() on this phone/network
+        if (pfd == null && ipv6Added) {
+            val v4Builder = Builder()
+                .setSession("FocusGuard DNS Shield")
+                .setMtu(1500)
+                .addAddress(VPN_ADDR_V4, 30)
+                .addDnsServer(VIRTUAL_DNS_V4)
+                .addRoute(VIRTUAL_DNS_V4, 32)
+                .setBlocking(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching { v4Builder.setMetered(false) }
+            }
+            runCatching { v4Builder.setUnderlyingNetworks(null) }
+            runCatching { v4Builder.addDisallowedApplication(packageName) }
+            pfd = runCatching { v4Builder.establish() }.getOrElse { e ->
+                establishError = e.message ?: e.javaClass.simpleName
+                Log.e(TAG, "Failed to establish IPv4-only VPN", e)
+                null
+            }
         }
 
         if (pfd == null) {
-            Log.w(TAG, "VPN permission revoked or unavailable")
+            lastError = establishError ?: "VPN permission revoked or blocked by another VPN"
+            Log.w(TAG, "VPN establish returned null: $lastError")
             prefs.vpnDesired = false
+            isRunning = false
+            sendStatusBroadcast()
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
 
+        lastError = null
         synchronized(lifecycleLock) {
             vpnInterface = pfd
             running.set(true)
@@ -330,7 +367,7 @@ class AdBlockVpnService : VpnService() {
         .setSmallIcon(R.drawable.ic_shield)
         .setContentTitle(getString(R.string.notif_shield_title))
         .setContentText(
-            "Ads blocked: ${prefs.adsBlockedCount}  •  Adult blocked: ${prefs.adultBlockedCount}"
+            "Queries: ${prefs.totalQueriesCount}  •  Ads: ${prefs.adsBlockedCount}  •  Adult: ${prefs.adultBlockedCount}"
         )
         .setOngoing(true)
         .setSilent(true)
@@ -412,6 +449,10 @@ class AdBlockVpnService : VpnService() {
 
         @Volatile
         var isRunning: Boolean = false
+            private set
+
+        @Volatile
+        var lastError: String? = null
             private set
     }
 }

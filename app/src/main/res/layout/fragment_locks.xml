@@ -37,6 +37,19 @@
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLockAppManual"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:text="+ Lock"
+            android:textAllCaps="false"
+            android:textColor="@color/accent_crimson"
+            android:textSize="12sp"
+            app:cornerRadius="10dp"
+            app:strokeColor="@color/accent_crimson" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnManageDomains"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"

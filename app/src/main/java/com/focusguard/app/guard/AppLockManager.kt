@@ -63,8 +63,12 @@ class AppLockManager(private val context: Context) {
         loaded = true
     }
 
-    fun lockFor24Hours(packageName: String, reason: String): AppLockEntry? {
+    fun lockFor24Hours(packageName: String, reason: String): AppLockEntry? =
+        lockForDuration(packageName, LOCK_DURATION_MS, reason)
+
+    fun lockForDuration(packageName: String, durationMs: Long, reason: String): AppLockEntry? {
         if (SystemSafety.isCriticalSystemOrSelf(context, packageName)) return null
+        val safeDuration = durationMs.coerceAtLeast(10_000L)
         val nowWall = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
         val bootCount = currentBootCount()
@@ -75,7 +79,7 @@ class AppLockManager(private val context: Context) {
             appLabel = label,
             reason = reason,
             triggeredAtMs = nowWall,
-            lockedUntilMs = nowWall + LOCK_DURATION_MS,
+            lockedUntilMs = nowWall + safeDuration,
             bootCountAtLock = bootCount,
             elapsedAtLockMs = nowElapsed
         )

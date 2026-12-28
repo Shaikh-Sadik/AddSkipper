@@ -1,17 +1,20 @@
 package com.focusguard.app.ui
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.focusguard.app.FocusGuardApp
 import com.focusguard.app.R
 import com.focusguard.app.core.EventType
+import com.focusguard.app.core.SystemSafety
 import com.focusguard.app.databinding.DialogDomainsBinding
 import com.focusguard.app.databinding.FragmentLocksBinding
 import com.focusguard.app.dns.BlocklistStore
@@ -57,6 +60,7 @@ class LocksFragment : Fragment() {
         binding.btnFilterAdult.setOnClickListener { setFilter(EventType.ADULT) }
         binding.btnFilterLocks.setOnClickListener { setFilter(EventType.LOCK) }
 
+        binding.btnLockAppManual.setOnClickListener { showManualLockDialog() }
         binding.btnManageDomains.setOnClickListener { showDomainsDialog() }
         updateFilterTabColors()
     }
@@ -104,6 +108,51 @@ class LocksFragment : Fragment() {
             binding.tvNoEvents.visibility = if (events.isEmpty()) View.VISIBLE else View.GONE
             binding.rvEvents.visibility = if (events.isEmpty()) View.GONE else View.VISIBLE
         }
+    }
+
+    private fun showManualLockDialog() {
+        val ctx = requireContext()
+        val app = requireActivity().application as FocusGuardApp
+        val pm = ctx.packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(launcherIntent, 0)
+            .map { it.activityInfo.packageName }
+            .distinct()
+            .filter { pkg ->
+                !SystemSafety.isCriticalSystemOrSelf(ctx, pkg) &&
+                    !SystemSafety.isPaymentOrMessagingApp(pkg)
+            }
+            .map { pkg -> pkg to SystemSafety.getAppLabel(ctx, pkg) }
+            .sortedBy { it.second.lowercase() }
+
+        if (apps.isEmpty()) {
+            Toast.makeText(ctx, "No lockable apps found", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val labels = apps.map { it.second }.toTypedArray()
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle("Lock an App")
+            .setItems(labels) { _, which ->
+                val (pkg, label) = apps[which]
+                val durations = arrayOf("1 minute (Test)", "24 hours")
+                MaterialAlertDialogBuilder(ctx)
+                    .setTitle("Lock $label for:")
+                    .setItems(durations) { _, dIdx ->
+                        val ms = if (dIdx == 0) 60_000L else com.focusguard.app.guard.AppLockManager.LOCK_DURATION_MS
+                        val reason = if (dIdx == 0) "Test lock (1 min)" else "Manual 24h lock"
+                        val entry = app.appLockManager.lockForDuration(pkg, ms, reason)
+                        if (entry != null) {
+                            app.eventLogs.record(EventType.LOCK, "$label locked", reason)
+                            Toast.makeText(ctx, "$label locked", Toast.LENGTH_SHORT).show()
+                            refreshLocksAndEvents()
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun showDomainsDialog() {

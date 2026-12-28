@@ -19,6 +19,7 @@ import com.focusguard.app.core.SystemSafety
 import com.focusguard.app.databinding.FragmentShieldBinding
 import com.focusguard.app.databinding.ItemHealthRowBinding
 import com.focusguard.app.dns.AdBlockVpnService
+import com.focusguard.app.guard.GuardAccessibilityService
 
 class ShieldFragment : Fragment(), RefreshableFragment {
 
@@ -143,6 +144,7 @@ class ShieldFragment : Fragment(), RefreshableFragment {
             refreshUi()
         }
 
+        val lastErr = AdBlockVpnService.lastError
         if (running) {
             binding.shieldRing.setBackgroundResource(R.drawable.bg_ring_on)
             binding.ivShieldIcon.setColorFilter(ContextCompat.getColor(ctx, R.color.accent_emerald))
@@ -150,18 +152,23 @@ class ShieldFragment : Fragment(), RefreshableFragment {
             binding.tvStatusPill.setBackgroundResource(R.drawable.bg_pill_emerald)
             binding.tvStatusPill.setTextColor(ContextCompat.getColor(ctx, R.color.accent_emerald))
             binding.tvHeroState.text = "DNS Shield is active"
-            binding.tvHeroDetail.text = "Filtering DNS locally via ${app.prefs.effectiveDnsPreset().label}"
+            val qCount = app.prefs.totalQueriesCount
+            binding.tvHeroDetail.text = if (qCount == 0L) {
+                "Waiting for DNS queries — turn off Private DNS & Chrome Secure DNS if this stays 0"
+            } else {
+                "$qCount queries filtered via ${app.prefs.effectiveDnsPreset().label}"
+            }
             binding.btnToggleVpn.text = "Pause DNS Shield"
             binding.btnToggleVpn.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.bg_elevated))
             binding.btnToggleVpn.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
         } else {
             binding.shieldRing.setBackgroundResource(R.drawable.bg_ring_off)
             binding.ivShieldIcon.setColorFilter(ContextCompat.getColor(ctx, R.color.text_muted))
-            binding.tvStatusPill.text = "OFF"
-            binding.tvStatusPill.setBackgroundResource(R.drawable.bg_pill_amber)
-            binding.tvStatusPill.setTextColor(ContextCompat.getColor(ctx, R.color.accent_amber))
-            binding.tvHeroState.text = "Protection paused"
-            binding.tvHeroDetail.text = "Start DNS Shield to block ads and adult sites across apps"
+            binding.tvStatusPill.text = if (lastErr != null) "ERROR" else "OFF"
+            binding.tvStatusPill.setBackgroundResource(if (lastErr != null) R.drawable.bg_pill_crimson else R.drawable.bg_pill_amber)
+            binding.tvStatusPill.setTextColor(ContextCompat.getColor(ctx, if (lastErr != null) R.color.accent_crimson else R.color.accent_amber))
+            binding.tvHeroState.text = if (lastErr != null) "VPN failed to start" else "Protection paused"
+            binding.tvHeroDetail.text = lastErr ?: "Start DNS Shield to block ads and adult sites across apps"
             binding.btnToggleVpn.text = "Start DNS Shield"
             binding.btnToggleVpn.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.accent_emerald))
             binding.btnToggleVpn.setTextColor(ContextCompat.getColor(ctx, R.color.bg_canvas))
@@ -174,11 +181,15 @@ class ShieldFragment : Fragment(), RefreshableFragment {
         val privateDnsOn = SystemSafety.isPrivateDnsActive(ctx)
         binding.bannerPrivateDns.visibility = if (privateDnsOn) View.VISIBLE else View.GONE
         if (privateDnsOn) {
+            val mode = SystemSafety.privateDnsMode(ctx)
             val host = SystemSafety.privateDnsServerName(ctx)
-            val detail = if (!host.isNullOrBlank()) {
-                "Android Private DNS ($host) bypasses local VPN DNS. Set it to Off in Network Settings."
-            } else {
-                "Android Private DNS is active and can bypass local VPN DNS. Set it to Off in Network Settings."
+            val detail = when {
+                !host.isNullOrBlank() ->
+                    "Private DNS ($host) bypasses FocusGuard ad blocking. Set Private DNS to OFF, and turn off Chrome -> Settings -> Privacy -> Use secure DNS."
+                mode == "opportunistic" ->
+                    "Android Private DNS is set to Automatic, which can bypass ad blocking. Set Private DNS to OFF, and turn off Chrome -> Settings -> Privacy -> Use secure DNS."
+                else ->
+                    "Private DNS is active and can bypass ad blocking. Set Private DNS to OFF, and turn off Chrome -> Settings -> Privacy -> Use secure DNS."
             }
             binding.tvPrivateDnsDetail.text = detail
         }
@@ -192,6 +203,14 @@ class ShieldFragment : Fragment(), RefreshableFragment {
         binding.tvAdsCount.text = app.prefs.adsBlockedCount.toString()
         binding.tvAdultCount.text = app.prefs.adultBlockedCount.toString()
         binding.tvLocksCount.text = app.appLockManager.getActiveLocks().size.toString()
+        if (AdBlockVpnService.isRunning) {
+            val qCount = app.prefs.totalQueriesCount
+            binding.tvHeroDetail.text = if (qCount == 0L) {
+                "Waiting for DNS queries — turn off Private DNS & Chrome Secure DNS if this stays 0"
+            } else {
+                "$qCount queries filtered via ${app.prefs.effectiveDnsPreset().label}"
+            }
+        }
     }
 
     private fun buildHealthRows() {
@@ -200,10 +219,16 @@ class ShieldFragment : Fragment(), RefreshableFragment {
         val container = binding.containerHealth
         container.removeAllViews()
 
+        val accEnabled = SystemSafety.isAccessibilityEnabled(ctx)
+        val accLive = GuardAccessibilityService.isConnected
         addHealthRow(
             title = "Accessibility Guard",
-            desc = "Detects adult searches/URLs & enforces 24h locks",
-            ok = SystemSafety.isAccessibilityEnabled(ctx),
+            desc = when {
+                accEnabled && accLive -> "Running live (${GuardAccessibilityService.eventsSeen} events scanned)"
+                accEnabled && !accLive -> "Enabled in Settings but disconnected by Android — toggle OFF then ON"
+                else -> "Detects adult searches/URLs & enforces 24h locks"
+            },
+            ok = accEnabled && accLive,
             onClick = { SystemSafety.openAccessibilitySettings(ctx) }
         )
 
