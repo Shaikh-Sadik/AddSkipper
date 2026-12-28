@@ -32,7 +32,7 @@ class LockedAppAdapter(
     inner class VH(private val binding: ItemLockedAppBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(entry: AppLockEntry) {
             binding.tvLockedName.text = entry.appLabel
-            val hidden = com.focusguard.app.guard.DeviceOwnerHelper.isPackageHiddenByUs(
+            val hidden = com.focusguard.app.guard.DeviceOwnerHelper.isPackageTrackedHidden(
                 binding.root.context,
                 entry.packageName
             )

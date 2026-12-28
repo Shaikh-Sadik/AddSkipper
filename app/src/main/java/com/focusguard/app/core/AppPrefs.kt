@@ -65,6 +65,14 @@ class AppPrefs(context: Context) {
         get() = sp.getStringSet(KEY_HIDDEN_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = sp.edit().putStringSet(KEY_HIDDEN_PACKAGES, value).apply()
 
+    var pendingClockTakeoverKey: String?
+        get() = sp.getString(KEY_PENDING_CLOCK_KEY, null)
+        set(value) = sp.edit().putString(KEY_PENDING_CLOCK_KEY, value).apply()
+
+    var pendingClockTakeoverLabel: String
+        get() = sp.getString(KEY_PENDING_CLOCK_LABEL, "Clock Alarm") ?: "Clock Alarm"
+        set(value) = sp.edit().putString(KEY_PENDING_CLOCK_LABEL, value).apply()
+
     var dnsPreset: DnsPreset
         get() = DnsPreset.fromId(sp.getString(KEY_DNS_PRESET, DnsPreset.CLOUDFLARE_FAMILY.id))
         set(value) = sp.edit().putString(KEY_DNS_PRESET, value.id).apply()
@@ -154,6 +162,8 @@ class AppPrefs(context: Context) {
         private const val KEY_ANTI_UNINSTALL_ALWAYS = "anti_uninstall_always"
         private const val KEY_OS_UNINSTALL_BLOCKED = "os_uninstall_blocked"
         private const val KEY_HIDDEN_PACKAGES = "hidden_packages_set"
+        private const val KEY_PENDING_CLOCK_KEY = "pending_clock_takeover_key"
+        private const val KEY_PENDING_CLOCK_LABEL = "pending_clock_takeover_label"
         private const val KEY_DNS_PRESET = "dns_preset"
         private const val KEY_ADS_BLOCKED = "ads_blocked_count"
         private const val KEY_ADULT_BLOCKED = "adult_blocked_count"

@@ -50,6 +50,7 @@
     <application
         android:name=".FocusGuardApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -137,20 +138,6 @@
         <receiver
             android:name=".alarm.AlarmReceiver"
             android:exported="false" />
-
-        <!-- Fallback receiver for OEM Clock apps broadcasting ALARM_ALERT -->
-        <receiver
-            android:name=".alarm.ExternalAlarmReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="com.android.deskclock.ALARM_ALERT" />
-                <action android:name="com.samsung.sec.android.clockpackage.alarm.ALARM_ALERT" />
-                <action android:name="com.htc.android.worldclock.ALARM_ALERT" />
-                <action android:name="com.sonyericsson.alarm.ALARM_ALERT" />
-                <action android:name="com.oppo.alarmclock.ALARM_ALERT" />
-                <action android:name="com.oneplus.deskclock.ALARM_ALERT" />
-            </intent-filter>
-        </receiver>
 
         <!-- Boot / app-update receiver to restore alarms & shield status -->
         <receiver

@@ -293,6 +293,7 @@ object SystemSafety {
             Settings.Global.getString(context.contentResolver, "private_dns_mode")
         }.getOrNull().orEmpty().lowercase()
         if (raw.isNotEmpty()) return raw
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return "off"
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return "off"
         val network = cm.activeNetwork ?: return "off"
         val lp = cm.getLinkProperties(network) ?: return "off"
@@ -302,6 +303,7 @@ object SystemSafety {
     fun isPrivateDnsActive(context: Context): Boolean {
         val mode = privateDnsMode(context)
         if (mode == "hostname" || mode == "opportunistic") return true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
         val lp = cm.getLinkProperties(network) ?: return false
@@ -309,6 +311,7 @@ object SystemSafety {
     }
 
     fun privateDnsServerName(context: Context): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
         val network = cm.activeNetwork ?: return null
         return cm.getLinkProperties(network)?.privateDnsServerName

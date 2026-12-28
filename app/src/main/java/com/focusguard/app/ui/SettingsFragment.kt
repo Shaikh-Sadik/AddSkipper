@@ -77,58 +77,6 @@ class SettingsFragment : Fragment() {
         val prefs = app.prefs
         val act = requireActivity() as MainActivity
 
-        binding.swSafeSearch.isChecked = prefs.safeSearchEnabled
-        binding.swAutoLock.isChecked = prefs.lockBrowsersOnAdultSearch
-        binding.swSocialGuard.isChecked = prefs.socialGuardEnabled
-        binding.swAntiUninstall.isChecked = prefs.antiUninstallDuringLock
-        binding.swAntiUninstallAlways.isChecked = prefs.antiUninstallAlways
-
-        binding.swSafeSearch.setOnCheckedChangeListener { _, checked ->
-            prefs.safeSearchEnabled = checked
-            act.notifyVpnRefresh()
-        }
-
-        binding.swAutoLock.setOnCheckedChangeListener { _, checked ->
-            if (!checked && isLockedByAntiTamper(app)) {
-                binding.swAutoLock.isChecked = true
-                showAntiTamperBlockedToast()
-                return@setOnCheckedChangeListener
-            }
-            prefs.lockBrowsersOnAdultSearch = checked
-        }
-
-        binding.swSocialGuard.setOnCheckedChangeListener { _, checked ->
-            if (!checked && isLockedByAntiTamper(app)) {
-                binding.swSocialGuard.isChecked = true
-                showAntiTamperBlockedToast()
-                return@setOnCheckedChangeListener
-            }
-            prefs.socialGuardEnabled = checked
-        }
-
-        binding.swAntiUninstall.setOnCheckedChangeListener { _, checked ->
-            if (!checked && isLockedByAntiTamper(app)) {
-                binding.swAntiUninstall.isChecked = true
-                showAntiTamperBlockedToast()
-                return@setOnCheckedChangeListener
-            }
-            prefs.antiUninstallDuringLock = checked
-        }
-
-        binding.swAntiUninstallAlways.setOnCheckedChangeListener { _, checked ->
-            if (!checked) {
-                binding.swAntiUninstallAlways.isChecked = true
-                requestUnlockAlwaysGuard(app)
-                return@setOnCheckedChangeListener
-            }
-            prefs.antiUninstallAlways = true
-            Toast.makeText(
-                requireContext(),
-                "FocusGuard protected always. Enable Device Admin above too for best protection.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-
         binding.rowDnsPreset.setOnClickListener {
             val presets = DnsPreset.values()
             val labels = presets.map { it.label }.toTypedArray()
@@ -234,43 +182,7 @@ class SettingsFragment : Fragment() {
         binding.swSocialGuard.isChecked = app.prefs.socialGuardEnabled
         binding.swAntiUninstall.isChecked = app.prefs.antiUninstallDuringLock
         binding.swAntiUninstallAlways.isChecked = app.prefs.antiUninstallAlways
-        val act = requireActivity() as MainActivity
-        binding.swSafeSearch.setOnCheckedChangeListener { _, checked ->
-            app.prefs.safeSearchEnabled = checked
-            act.notifyVpnRefresh()
-        }
-        binding.swAutoLock.setOnCheckedChangeListener { _, checked ->
-            if (!checked && isLockedByAntiTamper(app)) {
-                binding.swAutoLock.isChecked = true
-                showAntiTamperBlockedToast()
-                return@setOnCheckedChangeListener
-            }
-            app.prefs.lockBrowsersOnAdultSearch = checked
-        }
-        binding.swSocialGuard.setOnCheckedChangeListener { _, checked ->
-            if (!checked && isLockedByAntiTamper(app)) {
-                binding.swSocialGuard.isChecked = true
-                showAntiTamperBlockedToast()
-                return@setOnCheckedChangeListener
-            }
-            app.prefs.socialGuardEnabled = checked
-        }
-        binding.swAntiUninstall.setOnCheckedChangeListener { _, checked ->
-            if (!checked && isLockedByAntiTamper(app)) {
-                binding.swAntiUninstall.isChecked = true
-                showAntiTamperBlockedToast()
-                return@setOnCheckedChangeListener
-            }
-            app.prefs.antiUninstallDuringLock = checked
-        }
-        binding.swAntiUninstallAlways.setOnCheckedChangeListener { _, checked ->
-            if (!checked) {
-                binding.swAntiUninstallAlways.isChecked = true
-                requestUnlockAlwaysGuard(app)
-                return@setOnCheckedChangeListener
-            }
-            app.prefs.antiUninstallAlways = true
-        }
+        attachSettingsSwitchListeners(app, requireActivity() as MainActivity)
         binding.tvDnsPresetValue.text = app.prefs.dnsPreset.label
         binding.tvBlocklistCounts.text =
             "Loaded: ${app.blocklist.adDomainCount} ad domains • ${app.blocklist.adultDomainCount} adult domains"
@@ -334,6 +246,50 @@ class SettingsFragment : Fragment() {
             binding.tvAdbCommand.visibility = View.VISIBLE
             binding.btnCopyAdb.visibility = View.VISIBLE
             binding.panelDeviceOwnerActive.visibility = View.GONE
+        }
+    }
+
+    private fun attachSettingsSwitchListeners(app: FocusGuardApp, act: MainActivity) {
+        binding.swSafeSearch.setOnCheckedChangeListener { _, checked ->
+            app.prefs.safeSearchEnabled = checked
+            act.notifyVpnRefresh()
+        }
+        binding.swAutoLock.setOnCheckedChangeListener { _, checked ->
+            if (!checked && isLockedByAntiTamper(app)) {
+                binding.swAutoLock.isChecked = true
+                showAntiTamperBlockedToast()
+                return@setOnCheckedChangeListener
+            }
+            app.prefs.lockBrowsersOnAdultSearch = checked
+        }
+        binding.swSocialGuard.setOnCheckedChangeListener { _, checked ->
+            if (!checked && isLockedByAntiTamper(app)) {
+                binding.swSocialGuard.isChecked = true
+                showAntiTamperBlockedToast()
+                return@setOnCheckedChangeListener
+            }
+            app.prefs.socialGuardEnabled = checked
+        }
+        binding.swAntiUninstall.setOnCheckedChangeListener { _, checked ->
+            if (!checked && isLockedByAntiTamper(app)) {
+                binding.swAntiUninstall.isChecked = true
+                showAntiTamperBlockedToast()
+                return@setOnCheckedChangeListener
+            }
+            app.prefs.antiUninstallDuringLock = checked
+        }
+        binding.swAntiUninstallAlways.setOnCheckedChangeListener { _, checked ->
+            if (!checked) {
+                binding.swAntiUninstallAlways.isChecked = true
+                requestUnlockAlwaysGuard(app)
+                return@setOnCheckedChangeListener
+            }
+            app.prefs.antiUninstallAlways = true
+            Toast.makeText(
+                requireContext(),
+                "FocusGuard protected always. Enable Device Admin above too for best protection.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 

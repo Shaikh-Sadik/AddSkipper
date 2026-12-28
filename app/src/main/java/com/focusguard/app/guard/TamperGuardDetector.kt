@@ -21,7 +21,8 @@ object TamperGuardDetector {
         "stop focusguard",
         "delete app",
         "remove app",
-        "disable"
+        "disable app",
+        "disable focusguard"
     )
 
     private val SAFE_PACKAGES = setOf(

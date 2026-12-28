@@ -27,8 +27,6 @@ class ClockAlarmListenerService : NotificationListenerService() {
 
     private var lastTriggerMs = 0L
     private var lastTriggerKey = ""
-    private var pendingTakeoverKey: String? = null
-    private var pendingTakeoverLabel: String = "Clock Alarm"
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
@@ -62,9 +60,9 @@ class ClockAlarmListenerService : NotificationListenerService() {
         // If ExternalAlarmReceiver already opened the voice challenge, still track the Clock
         // notification key so dismissing/snoozing the Clock app triggers audio takeover.
         if (AlarmDismissActivity.isShowing) {
-            if (pendingTakeoverKey == null && !AlarmRingingService.isRinging) {
-                pendingTakeoverKey = sbn.key
-                pendingTakeoverLabel = label
+            if (app.prefs.pendingClockTakeoverKey == null && !AlarmRingingService.isRinging) {
+                app.prefs.pendingClockTakeoverKey = sbn.key
+                app.prefs.pendingClockTakeoverLabel = label
             }
             return
         }
@@ -90,28 +88,29 @@ class ClockAlarmListenerService : NotificationListenerService() {
         }
 
         if (dismissedClock) {
-            pendingTakeoverKey = null
+            app.prefs.pendingClockTakeoverKey = null
             startVoiceAlarmService(label)
         } else {
-            pendingTakeoverKey = sbn.key
-            pendingTakeoverLabel = label
+            app.prefs.pendingClockTakeoverKey = sbn.key
+            app.prefs.pendingClockTakeoverLabel = label
             launchVoiceChallengeOnly(label)
         }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        val pendingKey = pendingTakeoverKey ?: return
-        if (sbn.key != pendingKey) return
-        pendingTakeoverKey = null
-
         val app = application as FocusGuardApp
+        val pendingKey = app.prefs.pendingClockTakeoverKey ?: return
+        if (sbn.key != pendingKey) return
+        val pendingLabel = app.prefs.pendingClockTakeoverLabel
+        app.prefs.pendingClockTakeoverKey = null
+
         if (!app.prefs.interceptClockAlarms) return
 
         val now = System.currentTimeMillis()
         // If user dismissed/snoozed Clock app without finishing the paragraph, take over audio
         if (now - AlarmDismissActivity.lastDismissedAtMs > POST_DISMISS_COOLDOWN_MS) {
-            startVoiceAlarmService(pendingTakeoverLabel)
+            startVoiceAlarmService(pendingLabel)
         }
     }
 
@@ -161,7 +160,7 @@ class ClockAlarmListenerService : NotificationListenerService() {
     }
 
     companion object {
-        private const val EXTERNAL_NOTIF_ID = 2002
+        const val EXTERNAL_NOTIF_ID = 2002
         private const val TRIGGER_COOLDOWN_MS = 30_000L
         private const val POST_DISMISS_COOLDOWN_MS = 20_000L
     }

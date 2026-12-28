@@ -6,6 +6,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import com.focusguard.app.core.AppPrefs
 import com.focusguard.app.core.SystemSafety
 
@@ -36,6 +37,10 @@ object DeviceOwnerHelper {
         val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return false
         return runCatching { dpm.isDeviceOwnerApp(context.packageName) }.getOrDefault(false)
     }
+
+    /** Fast in-memory check (no DPM IPC) suitable for RecyclerView binding. */
+    fun isPackageTrackedHidden(context: Context, pkg: String): Boolean =
+        pkg in AppPrefs(context).hiddenPackagesSet
 
     fun isPackageHiddenByUs(context: Context, pkg: String): Boolean {
         val prefs = AppPrefs(context)
@@ -179,6 +184,8 @@ object DeviceOwnerHelper {
     private fun unhidePendingIntent(context: Context, pkg: String, create: Boolean): PendingIntent? {
         val intent = Intent(context, UnlockAppReceiver::class.java).apply {
             action = UnlockAppReceiver.ACTION_RECONCILE_HIDDEN
+            // Unique URI per package prevents PendingIntent hash-code collisions
+            data = Uri.parse("focusguard://unhide/$pkg")
             putExtra(UnlockAppReceiver.EXTRA_PKG, pkg)
         }
         val requestCode = 70000 + (pkg.hashCode() and 0x7FFF)

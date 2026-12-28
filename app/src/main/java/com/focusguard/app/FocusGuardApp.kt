@@ -31,7 +31,12 @@ class FocusGuardApp : Application() {
         appLockManager = AppLockManager(this)
         createNotificationChannels()
         AlarmScheduler.rescheduleAllEnabled(this)
-        DeviceOwnerHelper.reconcileHiddenApps(this, appLockManager.getActiveLocks())
+        Thread({
+            runCatching { DeviceOwnerHelper.reconcileHiddenApps(this, appLockManager.getActiveLocks()) }
+        }, "fg-do-reconcile").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun createNotificationChannels() {

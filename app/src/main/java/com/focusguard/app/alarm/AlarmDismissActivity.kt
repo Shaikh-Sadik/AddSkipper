@@ -294,7 +294,7 @@ class AlarmDismissActivity : AppCompatActivity() {
                 error == SpeechRecognizer.ERROR_NETWORK ||
                 error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
                 error == SpeechRecognizer.ERROR_SERVER ||
-                error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS ||
+                error == ERROR_TOO_MANY_REQUESTS ||
                 error == ERROR_SERVER_DISCONNECTED
 
             if (isHardError) {
@@ -376,6 +376,9 @@ class AlarmDismissActivity : AppCompatActivity() {
             setResult(RESULT_OK)
         } else {
             lastDismissedAtMs = System.currentTimeMillis()
+            (application as FocusGuardApp).prefs.pendingClockTakeoverKey = null
+            getSystemService(android.app.NotificationManager::class.java)
+                ?.cancel(ClockAlarmListenerService.EXTERNAL_NOTIF_ID)
             sendServiceAction(AlarmRingingService.ACTION_STOP)
             (application as FocusGuardApp).eventLogs.record(
                 EventType.ALARM,
@@ -474,7 +477,8 @@ class AlarmDismissActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_UNLOCK_SETTINGS_MODE = "extra_unlock_settings_mode"
         private const val MAX_CONSECUTIVE_HARD_ERRORS = 4
-        // SpeechRecognizer.ERROR_SERVER_DISCONNECTED (API 31+)
+        // SpeechRecognizer.ERROR_TOO_MANY_REQUESTS / ERROR_SERVER_DISCONNECTED (API 31+)
+        private const val ERROR_TOO_MANY_REQUESTS = 10
         private const val ERROR_SERVER_DISCONNECTED = 11
 
         @Volatile

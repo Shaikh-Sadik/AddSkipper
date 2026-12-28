@@ -49,25 +49,7 @@ class ShieldFragment : Fragment(), RefreshableFragment {
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        val app = requireActivity().application as FocusGuardApp
-        val prefs = app.prefs
         val act = requireActivity() as MainActivity
-
-        binding.swAdBlock.isChecked = prefs.adBlockEnabled
-        binding.swAdultBlock.isChecked = prefs.adultBlockEnabled
-
-        binding.swAdBlock.setOnCheckedChangeListener { _, checked ->
-            prefs.adBlockEnabled = checked
-            act.notifyVpnRefresh()
-            refreshUi()
-        }
-
-        binding.swAdultBlock.setOnCheckedChangeListener { _, checked ->
-            prefs.adultBlockEnabled = checked
-            act.notifyVpnRefresh()
-            refreshUi()
-        }
-
         val toggleVpn = View.OnClickListener {
             if (AdBlockVpnService.isRunning) {
                 act.stopVpnService()
@@ -121,28 +103,7 @@ class ShieldFragment : Fragment(), RefreshableFragment {
         binding.swAdultBlock.setOnCheckedChangeListener(null)
         binding.swAdBlock.isChecked = app.prefs.adBlockEnabled
         binding.swAdultBlock.isChecked = app.prefs.adultBlockEnabled
-        val act = requireActivity() as MainActivity
-        binding.swAdBlock.setOnCheckedChangeListener { _, checked ->
-            app.prefs.adBlockEnabled = checked
-            act.notifyVpnRefresh()
-            refreshUi()
-        }
-        binding.swAdultBlock.setOnCheckedChangeListener { _, checked ->
-            val locked = app.prefs.antiUninstallAlways ||
-                (app.prefs.antiUninstallDuringLock && app.appLockManager.getActiveLocks().isNotEmpty())
-            if (!checked && locked) {
-                binding.swAdultBlock.isChecked = true
-                android.widget.Toast.makeText(
-                    ctx,
-                    "Locked by Anti-Uninstall protection",
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
-                return@setOnCheckedChangeListener
-            }
-            app.prefs.adultBlockEnabled = checked
-            act.notifyVpnRefresh()
-            refreshUi()
-        }
+        attachShieldSwitchListeners(ctx, app, requireActivity() as MainActivity)
 
         val lastErr = AdBlockVpnService.lastError
         if (running) {
@@ -295,6 +256,30 @@ class ShieldFragment : Fragment(), RefreshableFragment {
             row.root.setOnClickListener { onClick() }
         }
         binding.containerHealth.addView(row.root)
+    }
+
+    private fun attachShieldSwitchListeners(ctx: Context, app: FocusGuardApp, act: MainActivity) {
+        binding.swAdBlock.setOnCheckedChangeListener { _, checked ->
+            app.prefs.adBlockEnabled = checked
+            act.notifyVpnRefresh()
+            refreshUi()
+        }
+        binding.swAdultBlock.setOnCheckedChangeListener { _, checked ->
+            val locked = app.prefs.antiUninstallAlways ||
+                (app.prefs.antiUninstallDuringLock && app.appLockManager.getActiveLocks().isNotEmpty())
+            if (!checked && locked) {
+                binding.swAdultBlock.isChecked = true
+                android.widget.Toast.makeText(
+                    ctx,
+                    "Locked by Anti-Uninstall protection",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                return@setOnCheckedChangeListener
+            }
+            app.prefs.adultBlockEnabled = checked
+            act.notifyVpnRefresh()
+            refreshUi()
+        }
     }
 
     override fun onDestroyView() {

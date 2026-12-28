@@ -511,6 +511,13 @@ object CoreLogicTest {
                 listOf("Network & internet", "Private DNS", "Off")
             )
         )
+        check(
+            "Allows FocusGuard notifications/battery Disabled subpage",
+            !TamperGuardDetector.isTamperingWithSelf(
+                "com.android.settings", own, "FocusGuard",
+                listOf("FocusGuard", "Notifications", "Disabled")
+            )
+        )
         val chromeLock = AppLockEntry("com.android.chrome", "Chrome", "Adult search", 1000L, 90000L, 1, 1000L)
         check(
             "Matches tapped locked launcher icon",
