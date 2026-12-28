@@ -72,30 +72,71 @@ object ContentDetector {
     private val SOCIAL_GATE_PHRASES = listOf(
         "this profile may include potentially sensitive content",
         "potentially sensitive content",
+        "potentially sensitive",
         "the following media includes potentially sensitive content",
         "media includes potentially sensitive content",
+        "show sensitive content",
+        "view sensitive content",
         "this post may contain adult",
         "this post contains adult",
         "this community contains mature",
         "contains mature content",
         "mature content",
+        "mature 18+",
+        "are you over 18",
+        "confirm you are 18",
+        "view nsfw content",
+        "view nsfw",
+        "see nsfw",
+        "rated 18+",
+        "tagged nsfw",
+        "marked nsfw",
+        "flagged nsfw",
+        "nsfw post",
+        "nsfw profile",
+        "nsfw account",
+        "this subreddit is nsfw",
+        "this account is nsfw",
         "nsfw community",
         "nsfw content",
         "nsfw subreddit",
+        "nsfw tag",
+        "nsfw warning",
         "this channel is age restricted",
         "age restricted channel",
         "age restricted community",
+        "age restricted",
         "you must be 18+",
         "must be 18 or older",
         "adult content warning",
         "explicit content warning",
+        "explicit media",
         "sensitive media",
         "this group cant be displayed because it was used to spread pornographic",
         "cant be displayed because it was used to spread pornographic"
     )
 
     private val SOCIAL_BADGE_EXACT = setOf(
-        "nsfw", "18+", "r18", "xxx", "nsfw 18+", "18+ nsfw", "over 18", "mature 18+"
+        "nsfw", "18+", "r18", "xxx", "nsfw 18+", "18+ nsfw", "over 18", "mature 18+", "mature"
+    )
+
+    // Short label fallback (e.g. "NSFW • 2h", "r/pics • NSFW", "Post tagged NSFW")
+    private val SOCIAL_SHORT_NSFW_TOKEN = Regex(
+        "(?:^|[\\s•·|,:;()\\[\\]!?\\-])(nsfw|18\\+)(?:\$|[\\s•·|,:;()\\[\\]!?\\-])",
+        RegexOption.IGNORE_CASE
+    )
+    private val SOCIAL_BENIGN_18_PLUS = Regex("18\\+\\s*(?:years?|yrs?|months?|days?|hours?|mins?|minutes?|countries|languages|items|tips|ways|ideas|points|members|episodes|chapters|levels|projects|apps|tools)", RegexOption.IGNORE_CASE)
+
+    // Explicit adult terms inside social post headers/titles (even without a warning gate)
+    private val SOCIAL_EXPLICIT_HIGH_CONFIDENCE = setOf(
+        "porn", "porno", "pornhub", "pornography", "pornstar", "pornstars",
+        "xvideos", "xnxx", "xhamster", "redtube", "youporn", "spankbang",
+        "eporner", "onlyfans", "fansly", "hentai", "nhentai", "hanime",
+        "rule34", "blowjob", "handjob", "deepthroat", "creampie", "cumshot",
+        "bukkake", "dildo", "masturbate", "masturbation", "gangbang",
+        "boobjob", "titjob", "cunnilingus", "fellatio", "rimjob",
+        "sexvideo", "sexvideos", "sextape", "sextapes", "nudepic", "nudepics",
+        "desiporn", "desisex", "indianporn", "indiansex", "bhabhisex", "redgifs"
     )
 
     private val SUBREDDIT_REGEX = Regex("\\br/([a-z0-9_]{2,32})\\b", RegexOption.IGNORE_CASE)
@@ -139,6 +180,13 @@ object ContentDetector {
             return DetectionResult(MatchReason.SOCIAL_NSFW_GATE, "NSFW badge detected")
         }
 
+        // 1b. Short chip/label containing standalone NSFW or 18+ token (e.g. "NSFW • 2h")
+        if (trimmed.length <= 48 && !SOCIAL_BENIGN_18_PLUS.containsMatchIn(lower)) {
+            if (SOCIAL_SHORT_NSFW_TOKEN.containsMatchIn(lower)) {
+                return DetectionResult(MatchReason.SOCIAL_NSFW_GATE, "NSFW tag detected")
+            }
+        }
+
         // 2. High-confidence platform warning gates (Reddit / X / Discord / Telegram)
         val normalized = normalizeText(lower).replace("can t", "cant")
         for (phrase in SOCIAL_GATE_PHRASES) {
@@ -157,6 +205,15 @@ object ContentDetector {
             val host = BlocklistStore.normalizeDomain(match.groupValues[1]) ?: continue
             if (isDomainBlocked(host)) {
                 return DetectionResult(MatchReason.SOCIAL_ADULT_LINK, maskDomain(host))
+            }
+        }
+
+        // 5. Explicit unambiguous adult tokens in social post titles/bios (skipping recovery context)
+        if (!isRecoveryContext(normalized)) {
+            for (token in normalized.split(' ')) {
+                if (token in SOCIAL_EXPLICIT_HIGH_CONFIDENCE) {
+                    return DetectionResult(MatchReason.SOCIAL_NSFW_GATE, "Explicit adult text")
+                }
             }
         }
 

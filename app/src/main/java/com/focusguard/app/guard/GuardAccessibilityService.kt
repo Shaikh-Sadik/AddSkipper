@@ -97,28 +97,75 @@ class GuardAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Throttled visible-window inspection for URL bars, search queries, and Reddit/X NSFW gates
+        // Immediately inspect window-state event text/description on social apps (dialogs, popups, headers)
+        if (isSocial && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val eventText = (event.text.joinToString(" ") + " " + (event.contentDescription ?: "")).trim()
+            if (eventText.length >= 3) {
+                ContentDetector.inspectSocialContent(eventText) { blocklist.isAdultDomain(it) }?.let { hit ->
+                    handleSocialBounce(pkg, hit)
+                    return
+                }
+            }
+        }
+
+        // Throttled visible-window inspection for URL bars, search queries, and Reddit/X NSFW gates.
+        // Always scan immediately on window-state changes so dialogs aren't skipped by a spinner event.
         val now = System.currentTimeMillis()
-        if (now - lastScanTimeMs < SCAN_INTERVAL_MS) return
+        val isWindowChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (!isWindowChange && now - lastScanTimeMs < SCAN_INTERVAL_MS) return
         lastScanTimeMs = now
 
-        val root = rootInActiveWindow ?: return
+        val rootsToScan = collectCandidateRoots(pkg)
+        if (rootsToScan.isEmpty()) return
         try {
-            val rootPkg = root.packageName?.toString() ?: pkg
-            if (SystemSafety.isCriticalSystemOrSelf(this, rootPkg)) return
-            if (SystemSafety.isPaymentOrMessagingApp(rootPkg)) return
+            for (root in rootsToScan) {
+                val rootPkg = root.packageName?.toString() ?: pkg
+                if (SystemSafety.isCriticalSystemOrSelf(this, rootPkg)) continue
+                if (SystemSafety.isPaymentOrMessagingApp(rootPkg)) continue
 
-            val rootIsBrowser = SystemSafety.isBrowser(rootPkg)
-            val rootIsSocial = prefs.socialGuardEnabled && SystemSafety.isSocialApp(rootPkg)
-            val detection = scanWindow(root, rootIsBrowser, rootIsSocial) ?: return
-            if (detection.reason.isSoftSocialBounce) {
-                handleSocialBounce(rootPkg, detection)
-            } else if (prefs.lockBrowsersOnAdultSearch) {
-                triggerLock(rootPkg, detection)
+                val rootIsBrowser = SystemSafety.isBrowser(rootPkg)
+                val rootIsSocial = prefs.socialGuardEnabled && SystemSafety.isSocialApp(rootPkg)
+                val detection = scanWindow(root, rootIsBrowser, rootIsSocial) ?: continue
+                if (detection.reason.isSoftSocialBounce) {
+                    handleSocialBounce(rootPkg, detection)
+                    return
+                } else if (prefs.lockBrowsersOnAdultSearch) {
+                    triggerLock(rootPkg, detection)
+                    return
+                }
             }
         } finally {
-            recycleCompat(root)
+            for (r in rootsToScan) recycleCompat(r)
         }
+    }
+
+    /**
+     * Collects interactive application windows (catches modal bottom sheets / 18+ popup dialogs
+     * on Reddit & X that live in a separate window from rootInActiveWindow).
+     */
+    private fun collectCandidateRoots(fallbackPkg: String): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>(3)
+        val active = rootInActiveWindow
+        if (active != null) out.add(active)
+
+        runCatching {
+            val winList = windows ?: return@runCatching
+            for (w in winList) {
+                val root = w.root ?: continue
+                val rPkg = root.packageName?.toString()
+                if (rPkg == null || SystemSafety.isCriticalSystemOrSelf(this, rPkg)) {
+                    recycleCompat(root)
+                    continue
+                }
+                val isDuplicate = out.any { existing -> existing == root }
+                if (isDuplicate || (out.isNotEmpty() && rPkg != fallbackPkg && !SystemSafety.isSocialApp(rPkg))) {
+                    recycleCompat(root)
+                } else {
+                    out.add(root)
+                }
+            }
+        }
+        return out
     }
 
     private fun scanWindow(root: AccessibilityNodeInfo, isBrowser: Boolean, isSocial: Boolean): DetectionResult? {
@@ -127,6 +174,7 @@ class GuardAccessibilityService : AccessibilityService() {
         var visited = 0
         var softBounceHit: DetectionResult? = null
         val maxNodes = if (isSocial) MAX_SOCIAL_NODES else MAX_NODES
+        val maxDepth = if (isSocial) MAX_SOCIAL_DEPTH else MAX_DEPTH
 
         try {
             while (queue.isNotEmpty() && visited < maxNodes) {
@@ -134,7 +182,9 @@ class GuardAccessibilityService : AccessibilityService() {
                 val isRoot = node === root
                 try {
                     visited++
-                    if (depth > MAX_DEPTH || node.isPassword) continue
+                    if (depth > maxDepth || node.isPassword) continue
+                    // Skip invisible recycled/off-screen nodes on social apps so we don't waste budget
+                    if (isSocial && !isRoot && !node.isVisibleToUser) continue
 
                     val viewId = node.viewIdResourceName?.lowercase().orEmpty()
                     val text = node.text?.toString().orEmpty()
@@ -199,7 +249,11 @@ class GuardAccessibilityService : AccessibilityService() {
                 ""
             }
             val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
-            if (hint.contains("search") || desc.contains("search")) return true
+            if (hint.contains("search") || desc.contains("search") ||
+                hint.contains("find anything") || hint.contains("ask anything")
+            ) {
+                return true
+            }
         }
         return false
     }
@@ -287,11 +341,12 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val SCAN_INTERVAL_MS = 280L
+        private const val SCAN_INTERVAL_MS = 250L
         private const val SOCIAL_BOUNCE_COOLDOWN_MS = 1200L
         private const val MAX_NODES = 70
-        private const val MAX_SOCIAL_NODES = 95
+        private const val MAX_SOCIAL_NODES = 320
         private const val MAX_DEPTH = 10
+        private const val MAX_SOCIAL_DEPTH = 26
 
         private val URL_BAR_HINTS = listOf(
             "url_bar", "location_bar", "omnibox", "address_bar",

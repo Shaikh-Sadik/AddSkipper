@@ -364,6 +364,14 @@ object CoreLogicTest {
             "You must be 18+ to view this community",
             "This channel is age-restricted",
             "This group can't be displayed because it was used to spread pornographic content.",
+            "Are you over 18?",
+            "View NSFW content",
+            "Post tagged NSFW",
+            "[NSFW] Evening photo",
+            "(18+) Warning",
+            "NSFW • 2h",
+            "NSFW post",
+            "Watch this free pornhub clip",
             "Check out my link https://onlyfans.com/creator"
         )
         for (g in gates) {
