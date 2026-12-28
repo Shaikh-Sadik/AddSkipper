@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FocusGuard</string>
+    <string name="accessibility_service_description">Checks browser address bars and search fields locally on your phone to block adult content and lock the offending app for 24 hours. Nothing leaves your device.</string>
+    <string name="channel_shield_name">DNS Shield</string>
+    <string name="channel_shield_desc">Persistent status for the local ad and adult domain filter</string>
+    <string name="channel_locks_name">24-Hour App Locks</string>
+    <string name="channel_locks_desc">Alerts when an app is locked by the adult-content shield</string>
+    <string name="channel_alarm_name">Voice Alarms</string>
+    <string name="channel_alarm_desc">Full-screen wake-up alarm requiring reading aloud to dismiss</string>
+    <string name="notif_shield_title">FocusGuard DNS Shield active</string>
+
+    <string name="tab_shield">Shield</string>
+    <string name="tab_locks">Locks</string>
+    <string name="tab_alarms">Alarms</string>
+    <string name="tab_settings">Settings</string>
+</resources>

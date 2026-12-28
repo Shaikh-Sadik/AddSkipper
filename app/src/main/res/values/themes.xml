@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FocusGuard" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/accent_emerald</item>
+        <item name="colorOnPrimary">@color/bg_canvas</item>
+        <item name="colorPrimaryContainer">@color/accent_emerald_soft</item>
+        <item name="colorOnPrimaryContainer">@color/accent_emerald</item>
+        <item name="colorSecondary">@color/accent_amber</item>
+        <item name="colorError">@color/accent_crimson</item>
+        <item name="android:colorBackground">@color/bg_canvas</item>
+        <item name="colorSurface">@color/bg_surface</item>
+        <item name="colorSurfaceVariant">@color/bg_elevated</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+        <item name="colorOutline">@color/border_subtle</item>
+        <item name="android:windowBackground">@color/bg_canvas</item>
+        <item name="android:statusBarColor">@color/bg_canvas</item>
+        <item name="android:navigationBarColor">@color/bg_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.FocusGuard.LockOverlay" parent="Theme.FocusGuard">
+        <item name="android:statusBarColor">@color/bg_canvas</item>
+        <item name="android:navigationBarColor">@color/bg_canvas</item>
+        <item name="android:windowBackground">@color/bg_canvas</item>
+    </style>
+
+    <style name="Theme.FocusGuard.Alarm" parent="Theme.FocusGuard">
+        <item name="android:statusBarColor">@color/bg_canvas</item>
+        <item name="android:navigationBarColor">@color/bg_canvas</item>
+        <item name="android:windowBackground">@color/bg_canvas</item>
+    </style>
+
+    <style name="FocusGuard.Card" parent="">
+        <item name="android:background">@drawable/bg_card</item>
+    </style>
+</resources>

@@ -1,0 +1,334 @@
+package com.focusguard.app
+
+import com.focusguard.app.alarm.AlarmItem
+import com.focusguard.app.alarm.ParagraphBank
+import com.focusguard.app.alarm.ParagraphDifficulty
+import com.focusguard.app.alarm.SpeechMatcher
+import com.focusguard.app.dns.BlocklistStore
+import com.focusguard.app.dns.DnsPacketCodec
+import com.focusguard.app.guard.AppLockEntry
+import com.focusguard.app.guard.ContentDetector
+import java.io.ByteArrayOutputStream
+import java.util.Calendar
+
+/**
+ * Pure JVM test runner for FocusGuard's core logic (no external test dependencies needed).
+ * Run after assembling debug classes.
+ */
+object CoreLogicTest {
+
+    private var passed = 0
+    private var failed = 0
+
+    private fun check(name: String, condition: Boolean, detail: String = "") {
+        if (condition) {
+            passed++
+            println("[PASS] $name")
+        } else {
+            failed++
+            println("[FAIL] $name ${if (detail.isNotEmpty()) "— $detail" else ""}")
+        }
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        testDnsIpv4RoundTrip()
+        testDnsIpv6RoundTrip()
+        testDnsPointerLoopSafety()
+        testDnsSafeSearchRewrite()
+        testDnsExtractIpv4Answer()
+        testBlocklistParsingAndMatching()
+        testContentDetectorPositivesAndBenign()
+        testAppLockTamperGuard()
+        testSpeechMatcherAndParagraphBank()
+        testAlarmNextTrigger()
+
+        println("\nSummary: $passed passed, $failed failed")
+        if (failed > 0) {
+            kotlin.system.exitProcess(1)
+        }
+    }
+
+    private fun wrapIpv4UdpQuery(dns: ByteArray, srcIp: ByteArray, dstIp: ByteArray, srcPort: Int): ByteArray {
+        val udpLen = 8 + dns.size
+        val totalLen = 20 + udpLen
+        val pkt = ByteArray(totalLen)
+        pkt[0] = 0x45
+        pkt[2] = (totalLen ushr 8).toByte()
+        pkt[3] = totalLen.toByte()
+        pkt[9] = 17 // UDP
+        System.arraycopy(srcIp, 0, pkt, 12, 4)
+        System.arraycopy(dstIp, 0, pkt, 16, 4)
+        val csum = DnsPacketCodec.onesComplementChecksum(pkt, 0, 20)
+        pkt[10] = (csum ushr 8).toByte()
+        pkt[11] = csum.toByte()
+        pkt[20] = (srcPort ushr 8).toByte()
+        pkt[21] = srcPort.toByte()
+        pkt[22] = 0
+        pkt[23] = 53
+        pkt[24] = (udpLen ushr 8).toByte()
+        pkt[25] = udpLen.toByte()
+        System.arraycopy(dns, 0, pkt, 28, dns.size)
+        return pkt
+    }
+
+    private fun wrapIpv6UdpQuery(dns: ByteArray, srcIp: ByteArray, dstIp: ByteArray, srcPort: Int): ByteArray {
+        val udpLen = 8 + dns.size
+        val pkt = ByteArray(40 + udpLen)
+        pkt[0] = 0x60
+        pkt[4] = (udpLen ushr 8).toByte()
+        pkt[5] = udpLen.toByte()
+        pkt[6] = 17 // UDP
+        pkt[7] = 64
+        System.arraycopy(srcIp, 0, pkt, 8, 16)
+        System.arraycopy(dstIp, 0, pkt, 24, 16)
+        pkt[40] = (srcPort ushr 8).toByte()
+        pkt[41] = srcPort.toByte()
+        pkt[42] = 0
+        pkt[43] = 53
+        pkt[44] = (udpLen ushr 8).toByte()
+        pkt[45] = udpLen.toByte()
+        System.arraycopy(dns, 0, pkt, 48, dns.size)
+        return pkt
+    }
+
+    private fun testDnsIpv4RoundTrip() {
+        val dns = DnsPacketCodec.buildSimpleAQuery("ads.doubleclick.net", 0x1234)
+        val src = byteArrayOf(10, 111.toByte(), 222.toByte(), 2)
+        val dst = byteArrayOf(10, 111.toByte(), 222.toByte(), 1)
+        val pkt = wrapIpv4UdpQuery(dns, src, dst, 54321)
+
+        val parsed = DnsPacketCodec.parseUdpDnsQuery(pkt, pkt.size)
+        check("IPv4 parse succeeds", parsed != null)
+        check("IPv4 domain parsed", parsed?.domain == "ads.doubleclick.net", parsed?.domain.orEmpty())
+        check("IPv4 qType == A", parsed?.qType == DnsPacketCodec.TYPE_A)
+        check("IPv4 srcPort parsed", parsed?.srcPort == 54321)
+
+        val sinkDns = DnsPacketCodec.buildSinkholeDnsPayload(parsed!!)
+        check("IPv4 sinkhole QR=1", (sinkDns[2].toInt() and 0x80) != 0)
+        check("IPv4 sinkhole ANCOUNT=1", DnsPacketCodec.u16(sinkDns, 6) == 1)
+        check(
+            "IPv4 sinkhole returns 0.0.0.0",
+            sinkDns.takeLast(4) == listOf<Byte>(0, 0, 0, 0)
+        )
+
+        val respPkt = DnsPacketCodec.wrapUdpResponse(parsed, sinkDns)
+        val verifyIpCsum = DnsPacketCodec.onesComplementChecksum(respPkt, 0, 20)
+        check("IPv4 response header checksum valid (0)", verifyIpCsum == 0, "got $verifyIpCsum")
+        check("IPv4 response swaps dstPort", DnsPacketCodec.u16(respPkt, 22) == 54321)
+        check("IPv4 response swaps srcIp", respPkt.copyOfRange(12, 16).contentEquals(dst))
+
+        // Verify HTTPS/SVCB query yields NXDOMAIN
+        val httpsQuery = dns.copyOf().also { it[it.size - 3] = 65 }
+        val httpsParsed = DnsPacketCodec.parseUdpDnsQuery(wrapIpv4UdpQuery(httpsQuery, src, dst, 54322), 28 + httpsQuery.size)
+        val httpsSink = DnsPacketCodec.buildSinkholeDnsPayload(httpsParsed!!)
+        check("Non-A/AAAA sinkhole returns NXDOMAIN (RCODE=3)", (httpsSink[3].toInt() and 0x0F) == 3)
+    }
+
+    private fun testDnsIpv6RoundTrip() {
+        val dns = DnsPacketCodec.buildSimpleAQuery("tracker.example.com", 0x5678).also {
+            it[it.size - 3] = DnsPacketCodec.TYPE_AAAA.toByte()
+        }
+        val src = ByteArray(16).also { it[0] = 0xFD.toByte(); it[15] = 2 }
+        val dst = ByteArray(16).also { it[0] = 0xFD.toByte(); it[15] = 1 }
+        val pkt = wrapIpv6UdpQuery(dns, src, dst, 49152)
+
+        val parsed = DnsPacketCodec.parseUdpDnsQuery(pkt, pkt.size)
+        check("IPv6 parse succeeds", parsed != null && parsed.isIpv6)
+        check("IPv6 domain parsed", parsed?.domain == "tracker.example.com")
+        check("IPv6 qType == AAAA", parsed?.qType == DnsPacketCodec.TYPE_AAAA)
+
+        val sinkDns = DnsPacketCodec.buildSinkholeDnsPayload(parsed!!)
+        check("IPv6 sinkhole ANCOUNT=1", DnsPacketCodec.u16(sinkDns, 6) == 1)
+        check("IPv6 sinkhole returns :: (16 zero bytes)", sinkDns.takeLast(16).all { it == 0.toByte() })
+
+        val respPkt = DnsPacketCodec.wrapUdpResponse(parsed, sinkDns)
+        check("IPv6 response version 6", ((respPkt[0].toInt() ushr 4) and 0x0F) == 6)
+        check("IPv6 response UDP checksum non-zero", DnsPacketCodec.u16(respPkt, 46) != 0)
+        check("IPv6 response swaps dstPort", DnsPacketCodec.u16(respPkt, 42) == 49152)
+    }
+
+    private fun testDnsPointerLoopSafety() {
+        val out = ByteArrayOutputStream()
+        out.write(byteArrayOf(0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0))
+        // Self-referencing compression pointer at offset 12 -> 0xC00C
+        out.write(byteArrayOf(0xC0.toByte(), 0x0C, 0, 1, 0, 1))
+        val dns = out.toByteArray()
+        val src = byteArrayOf(10, 0, 0, 2)
+        val dst = byteArrayOf(10, 0, 0, 1)
+        val pkt = wrapIpv4UdpQuery(dns, src, dst, 40000)
+        check("DNS compression loop rejected safely", DnsPacketCodec.parseUdpDnsQuery(pkt, pkt.size) == null)
+    }
+
+    private fun testDnsSafeSearchRewrite() {
+        val dns = DnsPacketCodec.buildSimpleAQuery("www.google.com", 0xABCD)
+        val src = byteArrayOf(10, 111.toByte(), 222.toByte(), 2)
+        val dst = byteArrayOf(10, 111.toByte(), 222.toByte(), 1)
+        val parsed = DnsPacketCodec.parseUdpDnsQuery(wrapIpv4UdpQuery(dns, src, dst, 33333), 28 + dns.size)!!
+        val safeIp = byteArrayOf(216.toByte(), 239.toByte(), 38, 120)
+        val resp = DnsPacketCodec.buildSafeSearchDnsPayload(parsed, safeIp)
+        check("SafeSearch A ANCOUNT=1", DnsPacketCodec.u16(resp, 6) == 1)
+        check("SafeSearch A returns target IP", resp.takeLast(4).toByteArray().contentEquals(safeIp))
+
+        val aaaaQuery = dns.copyOf().also { it[it.size - 3] = DnsPacketCodec.TYPE_AAAA.toByte() }
+        val aaaaParsed = DnsPacketCodec.parseUdpDnsQuery(wrapIpv4UdpQuery(aaaaQuery, src, dst, 33334), 28 + aaaaQuery.size)!!
+        val aaaaResp = DnsPacketCodec.buildSafeSearchDnsPayload(aaaaParsed, safeIp)
+        check("SafeSearch AAAA returns empty NOERROR", DnsPacketCodec.u16(aaaaResp, 6) == 0 && (aaaaResp[3].toInt() and 0x0F) == 0)
+    }
+
+    private fun testDnsExtractIpv4Answer() {
+        val q = DnsPacketCodec.buildSimpleAQuery("forcesafesearch.google.com", 0x2222)
+        val out = ByteArrayOutputStream()
+        out.write(q)
+        val resp = out.toByteArray()
+        resp[2] = 0x81.toByte()
+        resp[3] = 0x80.toByte()
+        resp[7] = 1 // ANCOUNT=1
+        val answer = byteArrayOf(
+            0xC0.toByte(), 0x0C,
+            0x00, 0x01, 0x00, 0x01,
+            0x00, 0x00, 0x01, 0x2C,
+            0x00, 0x04,
+            216.toByte(), 239.toByte(), 38, 120
+        )
+        val full = resp + answer
+        val extracted = DnsPacketCodec.extractFirstIpv4Answer(full)
+        check("Extract A record IPv4 works", extracted != null && DnsPacketCodec.formatIp(extracted) == "216.239.38.120")
+    }
+
+    private fun testBlocklistParsingAndMatching() {
+        check("Parse hosts line 0.0.0.0", BlocklistStore.parseHostsLine("0.0.0.0 Ads.DoubleClick.Net # comment") == "ads.doubleclick.net")
+        check("Parse adblock rule", BlocklistStore.parseHostsLine("||popads.net^") == "popads.net")
+        check("Normalize strips scheme/path/port", BlocklistStore.normalizeDomain("https://Sub.Example.COM:8443/a?b=1") == "sub.example.com")
+        check("Reject invalid domain", BlocklistStore.normalizeDomain("not a domain") == null)
+
+        val set = setOf("doubleclick.net", "pornhub.com")
+        check("Exact match hits", BlocklistStore.matchesDomainSet("doubleclick.net", set))
+        check("Subdomain match hits", BlocklistStore.matchesDomainSet("stats.g.doubleclick.net", set))
+        check("Suffix spoof rejected", !BlocklistStore.matchesDomainSet("notdoubleclick.net", set))
+        check("Benign domain misses", !BlocklistStore.matchesDomainSet("wikipedia.org", set))
+    }
+
+    private fun testContentDetectorPositivesAndBenign() {
+        val blocked = setOf("pornhub.com", "xvideos.com")
+        val isBlocked: (String) -> Boolean = { BlocklistStore.matchesDomainSet(it, blocked) }
+
+        check("Detects blocked URL", ContentDetector.inspectAddressOrQuery("https://www.pornhub.com/video", isBlocked) != null)
+        check("Detects adult Google search URL", ContentDetector.inspectAddressOrQuery("https://www.google.com/search?q=free+porn+videos", isBlocked) != null)
+        check("Detects direct search phrase", ContentDetector.inspectSearchText("hd porn videos") != null)
+        check("Detects leetspeak term", ContentDetector.inspectSearchText("watch p0rn online") != null)
+        check("Detects dot-obfuscated term", ContentDetector.inspectAddressOrQuery("p.o.r.n", isBlocked) != null)
+        check("Blocks recovery spoof with free", ContentDetector.inspectSearchText("free porn how to quit") != null)
+        check("Blocks recovery spoof with adult domain", ContentDetector.inspectAddressOrQuery("https://pornhub.com/quit-porn", isBlocked) != null)
+
+        // Recovery / blocker-setup queries allowed
+        val recovery = listOf(
+            "how to quit porn on android",
+            "block porn sites",
+            "stop watching porn",
+            "porn blocker app",
+            "porn addiction recovery tips"
+        )
+        for (sample in recovery) {
+            check("Recovery safe: '$sample'", ContentDetector.inspectSearchText(sample) == null)
+        }
+
+        // Benign false-positive regression checks
+        val benign = listOf(
+            "University of Essex admissions",
+            "Analytics dashboard metrics",
+            "Quarterly assessment report",
+            "Peacock feathers art",
+            "Non-alcoholic cocktail recipe",
+            "Document class assignment",
+            "Scunthorpe town weather",
+            "Breast cancer awareness month",
+            "Charles Dickens novel summary",
+            "Aircraft cockpit instruments",
+            "https://en.wikipedia.org/wiki/Kotlin"
+        )
+        for (sample in benign) {
+            check("Benign safe: '$sample'", ContentDetector.inspectAddressOrQuery(sample, isBlocked) == null)
+        }
+    }
+
+    private fun testAppLockTamperGuard() {
+        val startWall = 1_700_000_000_000L
+        val duration = 24L * 3600L * 1000L
+        val entry = AppLockEntry(
+            packageName = "com.android.chrome",
+            appLabel = "Chrome",
+            reason = "Adult search detected",
+            triggeredAtMs = startWall,
+            lockedUntilMs = startWall + duration,
+            bootCountAtLock = 5,
+            elapsedAtLockMs = 100_000L
+        )
+        // Attacker jumps phone clock forward by 25 hours in the same boot session (only 1 min elapsed)
+        val cheatedRem = entry.remainingMs(
+            nowWallMs = startWall + duration + 3600_000L,
+            nowElapsedMs = 160_000L,
+            currentBootCount = 5
+        )
+        check("Clock-forward tamper blocked", cheatedRem == duration - 60_000L, "got $cheatedRem")
+
+        // Legitimate 24h passed
+        val expiredRem = entry.remainingMs(
+            nowWallMs = startWall + duration + 1000L,
+            nowElapsedMs = 100_000L + duration + 1000L,
+            currentBootCount = 5
+        )
+        check("Legitimate expiry unlocks", expiredRem == 0L)
+
+        // After reboot (bootCount changed), wall clock governs
+        val afterRebootRem = entry.remainingMs(
+            nowWallMs = startWall + duration + 5000L,
+            nowElapsedMs = 5_000L,
+            currentBootCount = 6
+        )
+        check("After reboot wall-clock expires cleanly", afterRebootRem == 0L)
+    }
+
+    private fun testSpeechMatcherAndParagraphBank() {
+        val shortP = ParagraphBank.pickRandom(ParagraphDifficulty.SHORT)
+        val medP = ParagraphBank.pickRandom(ParagraphDifficulty.MEDIUM)
+        val longP = ParagraphBank.pickRandom(ParagraphDifficulty.LONG)
+        check("Paragraph lengths ordered", shortP.length < medP.length && medP.length < longP.length)
+
+        val target = SpeechMatcher.tokenize("I don't see the colour of morning light clearly today")
+        val p1 = SpeechMatcher.updateProgress(target, emptySet(), "I dont see the color", 85)
+        check("Cumulative part 1 hits 5 words", p1.matchedTargetIndices.size == 5 && !p1.passed)
+
+        val p2 = SpeechMatcher.updateProgress(target, p1.matchedTargetIndices, "of morning light clearli today", 85)
+        check("Cumulative part 2 passes with minor STT typo", p2.passed && p2.accuracyPct == 100, "pct=${p2.accuracyPct}")
+
+        val bad = SpeechMatcher.updateProgress(target, emptySet(), "banana elephant pizza rocket", 85)
+        check("Unrelated speech fails", !bad.passed && bad.accuracyPct == 0)
+
+        check("Typed fallback accepts exact", SpeechMatcher.matchesTypedFallback("Wake up right now.", "wake up right now"))
+        check("Typed fallback rejects partial", !SpeechMatcher.matchesTypedFallback("Wake up right now.", "wake up"))
+    }
+
+    private fun testAlarmNextTrigger() {
+        val base = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 28, 10, 0, 0) // Monday 10:00
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val laterToday = AlarmItem(1, 14, 30, "Afternoon", true, 0, ParagraphDifficulty.SHORT, 85)
+        val t1 = Calendar.getInstance().apply { timeInMillis = laterToday.nextTriggerTimeMs(base) }
+        check("One-shot future stays same day", t1.get(Calendar.DAY_OF_MONTH) == 28 && t1.get(Calendar.HOUR_OF_DAY) == 14)
+
+        val earlierToday = AlarmItem(2, 7, 0, "Morning", true, 0, ParagraphDifficulty.MEDIUM, 85)
+        val t2 = Calendar.getInstance().apply { timeInMillis = earlierToday.nextTriggerTimeMs(base) }
+        check("One-shot past rolls to tomorrow", t2.get(Calendar.DAY_OF_MONTH) == 29 && t2.get(Calendar.HOUR_OF_DAY) == 7)
+
+        val friBase = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 25, 10, 0, 0) // Friday 10:00
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val weekdayMorning = AlarmItem(3, 7, 0, "Work", true, AlarmItem.WEEKDAYS, ParagraphDifficulty.MEDIUM, 85)
+        val t3 = Calendar.getInstance().apply { timeInMillis = weekdayMorning.nextTriggerTimeMs(friBase) }
+        check("Weekday repeat skips Sat/Sun to Monday", t3.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY && t3.get(Calendar.DAY_OF_MONTH) == 28)
+    }
+}

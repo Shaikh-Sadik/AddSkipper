@@ -1,0 +1,49 @@
+# FocusGuard
+
+Native Android app (Kotlin + Material 3, no root required) combining:
+
+1. **System-wide Ad & Adult Domain Blocker (`AdBlockVpnService`)**
+   - Local on-device **DNS-only split-tunnel VPN** (dual-stack IPv4 + IPv6: `10.111.222.1/32` and `fd00:111:222::1/128`).
+   - Normal web/video traffic never passes through a proxy tunnel — only DNS lookups (UDP/53) are filtered locally for full speed and low battery use.
+   - Blocks ad/tracker and adult domains with `0.0.0.0` / `::` (and `NXDOMAIN` for non-A/AAAA queries like HTTPS/SVCB).
+   - Enforces SafeSearch for Google, Bing, and DuckDuckGo by dynamically resolving their SafeSearch VIPs.
+   - Includes bundled ad & adult lists plus a manual **Update lists** button in Settings to merge larger open-source hosts lists (AdAway + StevenBlack) over HTTPS.
+   - Supports custom blocked and allowed domains.
+
+2. **Adult Content Detector & 24-Hour App Lock (`GuardAccessibilityService`)**
+   - Scans browser address bars and search inputs **100% locally on-device** (nothing leaves your phone).
+   - Uses word-boundary matching and obfuscation normalization to minimize false positives.
+   - Locks the offending browser or app for **24 hours** using a full-screen countdown screen.
+   - Clock-tamper guard compares both wall clock and monotonic uptime within the same boot session so skipping the phone clock forward does not unlock apps early.
+   - Never locks critical system apps (Settings, Phone, Emergency, Home launcher, Keyboards, FocusGuard itself).
+   - Optional **Device Admin** uninstall protection in Settings.
+
+3. **Voice-to-Dismiss Alarm (`AlarmRingingService` + `AlarmDismissActivity`)**
+   - Exact scheduling with `AlarmManager.setAlarmClock()` (reliable in Doze mode) and `BOOT_COMPLETED` recovery.
+   - Wakes over the lock screen with looping `USAGE_ALARM` audio and vibration.
+   - Shows a random English paragraph (Short, Medium, or Long) and tracks spoken words in real time with green highlighting using Android `SpeechRecognizer` (prefers offline English pack, falls back to online).
+   - Softens alarm volume while listening so your voice is captured cleanly.
+   - Includes a **Test 5s** button on the Alarms tab and an exact-typing fallback (paste disabled) if a device has no microphone or speech engine.
+
+> **Scope note:** YouTube-specific ad skipping and background playback are intentionally skipped in this version.
+
+## Install & First-Time Setup
+
+1. Install `app/build/outputs/apk/debug/app-debug.apk` on your Android phone (Android 8.0 / API 26+).
+2. Open **FocusGuard** and grant the prompted permissions:
+   - **Start DNS Shield** → approve the local VPN prompt.
+   - **Accessibility Guard** → enable FocusGuard in Android Accessibility Settings.
+   - **Private DNS warning** (if shown) → set Android *Private DNS* to **Off** so Android doesn't bypass local VPN DNS filtering.
+   - **Microphone** & **Notifications** (and **Exact Alarms** on Android 12+).
+   - *(Optional)* Enable **Uninstall Protection (Device Admin)** in Settings.
+
+## Build From Source
+
+Requires JDK 17 and Android SDK 34 (build-tools `35.0.0`). Set `sdk.dir` in `local.properties`, then:
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files (x86)\Android\openjdk\jdk-17.0.14"
+.\gradlew.bat assembleDebug
+```
+
+Output APK: `app/build/outputs/apk/debug/app-debug.apk`

@@ -1,0 +1,135 @@
+package com.focusguard.app.ui
+
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.focusguard.app.FocusGuardApp
+import com.focusguard.app.R
+import com.focusguard.app.core.EventType
+import com.focusguard.app.databinding.DialogDomainsBinding
+import com.focusguard.app.databinding.FragmentLocksBinding
+import com.focusguard.app.dns.BlocklistStore
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+
+class LocksFragment : Fragment() {
+
+    private var _binding: FragmentLocksBinding? = null
+    private val binding get() = _binding!!
+    private lateinit var lockAdapter: LockedAppAdapter
+    private lateinit var eventAdapter: EventLogAdapter
+    private var currentFilter: EventType? = null
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (_binding != null) {
+                refreshLocksAndEvents()
+                handler.postDelayed(this, 1000L)
+            }
+        }
+    }
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        _binding = FragmentLocksBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        val app = requireActivity().application as FocusGuardApp
+        lockAdapter = LockedAppAdapter(app.appLockManager)
+        eventAdapter = EventLogAdapter()
+
+        binding.rvLockedApps.layoutManager = LinearLayoutManager(requireContext())
+        binding.rvLockedApps.adapter = lockAdapter
+
+        binding.rvEvents.layoutManager = LinearLayoutManager(requireContext())
+        binding.rvEvents.adapter = eventAdapter
+
+        binding.btnFilterAll.setOnClickListener { setFilter(null) }
+        binding.btnFilterAds.setOnClickListener { setFilter(EventType.AD) }
+        binding.btnFilterAdult.setOnClickListener { setFilter(EventType.ADULT) }
+        binding.btnFilterLocks.setOnClickListener { setFilter(EventType.LOCK) }
+
+        binding.btnManageDomains.setOnClickListener { showDomainsDialog() }
+        updateFilterTabColors()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshLocksAndEvents()
+        handler.removeCallbacks(ticker)
+        handler.postDelayed(ticker, 1000L)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(ticker)
+    }
+
+    private fun setFilter(filter: EventType?) {
+        currentFilter = filter
+        updateFilterTabColors()
+        refreshLocksAndEvents()
+    }
+
+    private fun updateFilterTabColors() {
+        val ctx = requireContext()
+        val active = ContextCompat.getColor(ctx, R.color.accent_emerald)
+        val muted = ContextCompat.getColor(ctx, R.color.text_muted)
+        binding.btnFilterAll.setTextColor(if (currentFilter == null) active else muted)
+        binding.btnFilterAds.setTextColor(if (currentFilter == EventType.AD) active else muted)
+        binding.btnFilterAdult.setTextColor(if (currentFilter == EventType.ADULT) active else muted)
+        binding.btnFilterLocks.setTextColor(if (currentFilter == EventType.LOCK) active else muted)
+    }
+
+    private fun refreshLocksAndEvents() {
+        val app = requireActivity().application as FocusGuardApp
+        val locks = app.appLockManager.getActiveLocks()
+        lockAdapter.submit(locks)
+        binding.tvNoLocks.visibility = if (locks.isEmpty()) View.VISIBLE else View.GONE
+        binding.rvLockedApps.visibility = if (locks.isEmpty()) View.GONE else View.VISIBLE
+
+        val events = app.eventLogs.list(currentFilter)
+        eventAdapter.submit(events)
+        binding.tvNoEvents.visibility = if (events.isEmpty()) View.VISIBLE else View.GONE
+        binding.rvEvents.visibility = if (events.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun showDomainsDialog() {
+        val app = requireActivity().application as FocusGuardApp
+        val dialogBinding = DialogDomainsBinding.inflate(layoutInflater)
+        dialogBinding.etCustomBlock.setText(app.prefs.customBlockedDomains.sorted().joinToString("\n"))
+        dialogBinding.etCustomAllow.setText(app.prefs.customAllowedDomains.sorted().joinToString("\n"))
+
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Custom Domains")
+            .setView(dialogBinding.root)
+            .setPositiveButton("Save") { _, _ ->
+                val blockSet = dialogBinding.etCustomBlock.text.toString()
+                    .lines()
+                    .mapNotNull { BlocklistStore.normalizeDomain(it) }
+                    .toSet()
+                val allowSet = dialogBinding.etCustomAllow.text.toString()
+                    .lines()
+                    .mapNotNull { BlocklistStore.normalizeDomain(it) }
+                    .toSet()
+                app.prefs.customBlockedDomains = blockSet
+                app.prefs.customAllowedDomains = allowSet
+                app.blocklist.refreshCustomLists(app.prefs)
+                (requireActivity() as MainActivity).notifyVpnRefresh()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+}
