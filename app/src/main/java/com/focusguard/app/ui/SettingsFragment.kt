@@ -42,6 +42,7 @@ class SettingsFragment : Fragment() {
         binding.swSafeSearch.isChecked = prefs.safeSearchEnabled
         binding.swAutoLock.isChecked = prefs.lockBrowsersOnAdultSearch
         binding.swSocialGuard.isChecked = prefs.socialGuardEnabled
+        binding.swAntiUninstall.isChecked = prefs.antiUninstallDuringLock
 
         binding.swSafeSearch.setOnCheckedChangeListener { _, checked ->
             prefs.safeSearchEnabled = checked
@@ -49,11 +50,30 @@ class SettingsFragment : Fragment() {
         }
 
         binding.swAutoLock.setOnCheckedChangeListener { _, checked ->
+            if (!checked && isLockedByAntiTamper(app)) {
+                binding.swAutoLock.isChecked = true
+                showAntiTamperBlockedToast()
+                return@setOnCheckedChangeListener
+            }
             prefs.lockBrowsersOnAdultSearch = checked
         }
 
         binding.swSocialGuard.setOnCheckedChangeListener { _, checked ->
+            if (!checked && isLockedByAntiTamper(app)) {
+                binding.swSocialGuard.isChecked = true
+                showAntiTamperBlockedToast()
+                return@setOnCheckedChangeListener
+            }
             prefs.socialGuardEnabled = checked
+        }
+
+        binding.swAntiUninstall.setOnCheckedChangeListener { _, checked ->
+            if (!checked && isLockedByAntiTamper(app)) {
+                binding.swAntiUninstall.isChecked = true
+                showAntiTamperBlockedToast()
+                return@setOnCheckedChangeListener
+            }
+            prefs.antiUninstallDuringLock = checked
         }
 
         binding.rowDnsPreset.setOnClickListener {
@@ -129,19 +149,39 @@ class SettingsFragment : Fragment() {
         binding.swSafeSearch.setOnCheckedChangeListener(null)
         binding.swAutoLock.setOnCheckedChangeListener(null)
         binding.swSocialGuard.setOnCheckedChangeListener(null)
+        binding.swAntiUninstall.setOnCheckedChangeListener(null)
         binding.swSafeSearch.isChecked = app.prefs.safeSearchEnabled
         binding.swAutoLock.isChecked = app.prefs.lockBrowsersOnAdultSearch
         binding.swSocialGuard.isChecked = app.prefs.socialGuardEnabled
+        binding.swAntiUninstall.isChecked = app.prefs.antiUninstallDuringLock
         val act = requireActivity() as MainActivity
         binding.swSafeSearch.setOnCheckedChangeListener { _, checked ->
             app.prefs.safeSearchEnabled = checked
             act.notifyVpnRefresh()
         }
         binding.swAutoLock.setOnCheckedChangeListener { _, checked ->
+            if (!checked && isLockedByAntiTamper(app)) {
+                binding.swAutoLock.isChecked = true
+                showAntiTamperBlockedToast()
+                return@setOnCheckedChangeListener
+            }
             app.prefs.lockBrowsersOnAdultSearch = checked
         }
         binding.swSocialGuard.setOnCheckedChangeListener { _, checked ->
+            if (!checked && isLockedByAntiTamper(app)) {
+                binding.swSocialGuard.isChecked = true
+                showAntiTamperBlockedToast()
+                return@setOnCheckedChangeListener
+            }
             app.prefs.socialGuardEnabled = checked
+        }
+        binding.swAntiUninstall.setOnCheckedChangeListener { _, checked ->
+            if (!checked && isLockedByAntiTamper(app)) {
+                binding.swAntiUninstall.isChecked = true
+                showAntiTamperBlockedToast()
+                return@setOnCheckedChangeListener
+            }
+            app.prefs.antiUninstallDuringLock = checked
         }
         binding.tvDnsPresetValue.text = app.prefs.dnsPreset.label
         binding.tvBlocklistCounts.text =
@@ -165,11 +205,27 @@ class SettingsFragment : Fragment() {
         }
     }
 
+    private fun isLockedByAntiTamper(app: FocusGuardApp): Boolean =
+        app.prefs.antiUninstallDuringLock && app.appLockManager.getActiveLocks().isNotEmpty()
+
+    private fun showAntiTamperBlockedToast() {
+        Toast.makeText(
+            requireContext(),
+            "Locked until your active 24-hour cooldown expires",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
     private fun toggleDeviceAdmin() {
         val ctx = requireContext()
+        val app = requireActivity().application as FocusGuardApp
         val comp = ComponentName(ctx, GuardDeviceAdminReceiver::class.java)
         val dpm = ctx.getSystemService(DevicePolicyManager::class.java) ?: return
         if (dpm.isAdminActive(comp)) {
+            if (isLockedByAntiTamper(app)) {
+                showAntiTamperBlockedToast()
+                return
+            }
             dpm.removeActiveAdmin(comp)
             Toast.makeText(ctx, "Uninstall protection disabled", Toast.LENGTH_SHORT).show()
             refreshMeta()

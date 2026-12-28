@@ -37,6 +37,7 @@ class GuardAccessibilityService : AccessibilityService() {
     private var lastLockedPkg = ""
     private var lastSocialBounceMs = 0L
     private var lastSocialBouncePkg = ""
+    private var lastTamperBounceMs = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -50,6 +51,40 @@ class GuardAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString() ?: return
+
+        // 0. Pre-launch block: tapping a locked app's icon on the Home screen / app drawer
+        //    opens LockOverlayActivity immediately before the locked app can start.
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+            SystemSafety.isHomeLauncher(this, pkg)
+        ) {
+            val activeLocks = lockManager.getActiveLocks()
+            if (activeLocks.isNotEmpty()) {
+                val clicked = ArrayList<String>(4)
+                event.text.forEach { clicked.add(it.toString()) }
+                event.contentDescription?.toString()?.let { clicked.add(it) }
+                val src = event.source
+                try {
+                    src?.text?.toString()?.let { clicked.add(it) }
+                    src?.contentDescription?.toString()?.let { clicked.add(it) }
+                } finally {
+                    recycleCompat(src)
+                }
+                TamperGuardDetector.findMatchingLockedApp(clicked, activeLocks)?.let { locked ->
+                    showLockOverlay(locked)
+                    return
+                }
+            }
+        }
+
+        // 0b. Optional anti-uninstall guard: while any 24h lock is active, block FocusGuard's own
+        //     Uninstall / Force Stop / Clear Data / Deactivate Admin / Disable Accessibility screens.
+        if (prefs.antiUninstallDuringLock &&
+            TamperGuardDetector.isSettingsOrInstallerPackage(pkg) &&
+            lockManager.getActiveLocks().isNotEmpty()
+        ) {
+            if (detectAndBlockSelfTamper(pkg)) return
+        }
+
         if (SystemSafety.isCriticalSystemOrSelf(this, pkg)) return
 
         // 1. Always enforce active 24h locks right away
@@ -254,6 +289,57 @@ class GuardAccessibilityService : AccessibilityService() {
             ) {
                 return true
             }
+        }
+        return false
+    }
+
+    private fun detectAndBlockSelfTamper(pkg: String): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastTamperBounceMs < 800L) return false
+        val root = rootInActiveWindow ?: return false
+        val texts = ArrayList<String>(64)
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.add(root to 0)
+        var visited = 0
+
+        try {
+            while (queue.isNotEmpty() && visited < 120) {
+                val (node, depth) = queue.removeFirst()
+                val isRoot = node === root
+                try {
+                    visited++
+                    if (depth > 16 || !node.isVisibleToUser) continue
+                    node.text?.toString()?.let { if (it.isNotBlank()) texts.add(it) }
+                    node.contentDescription?.toString()?.let { if (it.isNotBlank()) texts.add(it) }
+                    for (i in 0 until node.childCount) {
+                        val child = node.getChild(i) ?: continue
+                        queue.add(child to (depth + 1))
+                    }
+                } finally {
+                    if (!isRoot) recycleCompat(node)
+                }
+            }
+        } finally {
+            while (queue.isNotEmpty()) {
+                val (remaining, _) = queue.removeFirst()
+                if (remaining !== root) recycleCompat(remaining)
+            }
+            recycleCompat(root)
+        }
+
+        val appName = getString(com.focusguard.app.R.string.app_name)
+        if (TamperGuardDetector.isTamperingWithSelf(pkg, packageName, appName, texts)) {
+            lastTamperBounceMs = now
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            eventLogs.record(EventType.LOCK, "Uninstall/stop blocked", "Active 24h lock protects FocusGuard")
+            mainHandler.post {
+                Toast.makeText(
+                    applicationContext,
+                    "FocusGuard cannot be stopped or uninstalled while a 24h lock is active",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            return true
         }
         return false
     }

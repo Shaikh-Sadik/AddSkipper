@@ -179,7 +179,42 @@ object SystemSafety {
     private var cachedDynamicSafe: Set<String> = emptySet()
 
     @Volatile
+    private var cachedHomeLaunchers: Set<String> = emptySet()
+
+    @Volatile
     private var lastCacheMs: Long = 0L
+
+    fun isHomeLauncher(context: Context, pkg: String): Boolean {
+        if (pkg.isBlank()) return false
+        refreshDynamicSafeIfNeeded(context)
+        return pkg in cachedHomeLaunchers
+    }
+
+    private fun refreshDynamicSafeIfNeeded(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastCacheMs > 60_000L || cachedDynamicSafe.isEmpty()) {
+            val safe = HashSet<String>()
+            val launchersSet = HashSet<String>()
+            val pm = context.packageManager
+
+            // Home launchers
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val launchers = pm.queryIntentActivities(homeIntent, 0)
+            launchers.forEach {
+                val lp = it.activityInfo.packageName
+                safe.add(lp)
+                launchersSet.add(lp)
+            }
+
+            // Input method keyboards
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.enabledInputMethodList?.forEach { safe.add(it.packageName) }
+
+            cachedHomeLaunchers = launchersSet
+            cachedDynamicSafe = safe
+            lastCacheMs = now
+        }
+    }
 
     fun isBrowser(pkg: String): Boolean {
         val lower = pkg.lowercase()
@@ -196,24 +231,7 @@ object SystemSafety {
     fun isCriticalSystemOrSelf(context: Context, pkg: String): Boolean {
         if (pkg.isBlank() || pkg == context.packageName) return true
         if (pkg in ALWAYS_SAFE_PACKAGES) return true
-
-        val now = System.currentTimeMillis()
-        if (now - lastCacheMs > 60_000L || cachedDynamicSafe.isEmpty()) {
-            val safe = HashSet<String>()
-            val pm = context.packageManager
-
-            // Home launchers
-            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            val launchers = pm.queryIntentActivities(homeIntent, 0)
-            launchers.forEach { safe.add(it.activityInfo.packageName) }
-
-            // Input method keyboards
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.enabledInputMethodList?.forEach { safe.add(it.packageName) }
-
-            cachedDynamicSafe = safe
-            lastCacheMs = now
-        }
+        refreshDynamicSafeIfNeeded(context)
         return pkg in cachedDynamicSafe
     }
 

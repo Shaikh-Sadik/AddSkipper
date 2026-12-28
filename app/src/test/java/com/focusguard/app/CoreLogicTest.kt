@@ -10,6 +10,7 @@ import com.focusguard.app.dns.DnsPacketCodec
 import com.focusguard.app.guard.AppLockEntry
 import com.focusguard.app.guard.ContentDetector
 import com.focusguard.app.guard.SocialStrikeTracker
+import com.focusguard.app.guard.TamperGuardDetector
 import java.io.ByteArrayOutputStream
 import java.util.Calendar
 
@@ -46,6 +47,7 @@ object CoreLogicTest {
         testAlarmNextTrigger()
         testSocialGuardAndStrikeTracker()
         testExternalAlarmDetector()
+        testTamperGuardDetector()
 
         println("\nSummary: $passed passed, $failed failed")
         if (failed > 0) {
@@ -468,6 +470,54 @@ object CoreLogicTest {
         check(
             "Uses meaningful alarm title label",
             ExternalAlarmDetector.pickAlarmLabel("Morning Gym", "Alarm") == "Morning Gym"
+        )
+    }
+
+    private fun testTamperGuardDetector() {
+        val own = "com.focusguard.app"
+        check(
+            "Blocks uninstalling FocusGuard in Settings",
+            TamperGuardDetector.isTamperingWithSelf(
+                "com.android.settings", own, "FocusGuard",
+                listOf("App info", "FocusGuard", "Force stop", "Uninstall")
+            )
+        )
+        check(
+            "Blocks uninstall confirmation dialog for FocusGuard",
+            TamperGuardDetector.isTamperingWithSelf(
+                "com.google.android.packageinstaller", own, "FocusGuard",
+                listOf("FocusGuard", "Do you want to uninstall this app?", "Cancel", "OK")
+            )
+        )
+        check(
+            "Blocks disabling FocusGuard Accessibility",
+            TamperGuardDetector.isTamperingWithSelf(
+                "com.android.settings", own, "FocusGuard",
+                listOf("FocusGuard", "Use FocusGuard")
+            )
+        )
+        check(
+            "Allows uninstalling other apps",
+            !TamperGuardDetector.isTamperingWithSelf(
+                "com.android.settings", own, "FocusGuard",
+                listOf("App info", "Some Game", "Force stop", "Uninstall")
+            )
+        )
+        check(
+            "Allows normal Settings screens",
+            !TamperGuardDetector.isTamperingWithSelf(
+                "com.android.settings", own, "FocusGuard",
+                listOf("Network & internet", "Private DNS", "Off")
+            )
+        )
+        val chromeLock = AppLockEntry("com.android.chrome", "Chrome", "Adult search", 1000L, 90000L, 1, 1000L)
+        check(
+            "Matches tapped locked launcher icon",
+            TamperGuardDetector.findMatchingLockedApp(listOf("Chrome"), listOf(chromeLock))?.packageName == "com.android.chrome"
+        )
+        check(
+            "Ignores unrelated launcher icon",
+            TamperGuardDetector.findMatchingLockedApp(listOf("Camera"), listOf(chromeLock)) == null
         )
     }
 }

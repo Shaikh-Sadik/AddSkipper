@@ -127,6 +127,15 @@ class ShieldFragment : Fragment(), RefreshableFragment {
             refreshUi()
         }
         binding.swAdultBlock.setOnCheckedChangeListener { _, checked ->
+            if (!checked && app.prefs.antiUninstallDuringLock && app.appLockManager.getActiveLocks().isNotEmpty()) {
+                binding.swAdultBlock.isChecked = true
+                android.widget.Toast.makeText(
+                    ctx,
+                    "Locked until your active 24-hour cooldown expires",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                return@setOnCheckedChangeListener
+            }
             app.prefs.adultBlockEnabled = checked
             act.notifyVpnRefresh()
             refreshUi()
