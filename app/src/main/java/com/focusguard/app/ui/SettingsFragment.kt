@@ -1,5 +1,6 @@
 package com.focusguard.app.ui
 
+import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Intent
@@ -8,11 +9,15 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.focusguard.app.FocusGuardApp
 import com.focusguard.app.R
+import com.focusguard.app.alarm.AlarmDismissActivity
+import com.focusguard.app.alarm.AlarmScheduler
+import com.focusguard.app.alarm.ParagraphDifficulty
 import com.focusguard.app.core.DnsPreset
 import com.focusguard.app.core.SystemSafety
 import com.focusguard.app.databinding.FragmentSettingsBinding
@@ -29,6 +34,17 @@ class SettingsFragment : Fragment() {
     private var _binding: FragmentSettingsBinding? = null
     private val binding get() = _binding!!
 
+    private val unlockAlwaysGuardLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK && _binding != null) {
+            val app = requireActivity().application as FocusGuardApp
+            app.prefs.antiUninstallAlways = false
+            Toast.makeText(requireContext(), "Protect FocusGuard Always turned OFF", Toast.LENGTH_SHORT).show()
+            refreshMeta()
+        }
+    }
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentSettingsBinding.inflate(inflater, container, false)
         return binding.root
@@ -43,6 +59,7 @@ class SettingsFragment : Fragment() {
         binding.swAutoLock.isChecked = prefs.lockBrowsersOnAdultSearch
         binding.swSocialGuard.isChecked = prefs.socialGuardEnabled
         binding.swAntiUninstall.isChecked = prefs.antiUninstallDuringLock
+        binding.swAntiUninstallAlways.isChecked = prefs.antiUninstallAlways
 
         binding.swSafeSearch.setOnCheckedChangeListener { _, checked ->
             prefs.safeSearchEnabled = checked
@@ -74,6 +91,20 @@ class SettingsFragment : Fragment() {
                 return@setOnCheckedChangeListener
             }
             prefs.antiUninstallDuringLock = checked
+        }
+
+        binding.swAntiUninstallAlways.setOnCheckedChangeListener { _, checked ->
+            if (!checked) {
+                binding.swAntiUninstallAlways.isChecked = true
+                requestUnlockAlwaysGuard(app)
+                return@setOnCheckedChangeListener
+            }
+            prefs.antiUninstallAlways = true
+            Toast.makeText(
+                requireContext(),
+                "FocusGuard protected always. Enable Device Admin above too for best protection.",
+                Toast.LENGTH_LONG
+            ).show()
         }
 
         binding.rowDnsPreset.setOnClickListener {
@@ -150,10 +181,12 @@ class SettingsFragment : Fragment() {
         binding.swAutoLock.setOnCheckedChangeListener(null)
         binding.swSocialGuard.setOnCheckedChangeListener(null)
         binding.swAntiUninstall.setOnCheckedChangeListener(null)
+        binding.swAntiUninstallAlways.setOnCheckedChangeListener(null)
         binding.swSafeSearch.isChecked = app.prefs.safeSearchEnabled
         binding.swAutoLock.isChecked = app.prefs.lockBrowsersOnAdultSearch
         binding.swSocialGuard.isChecked = app.prefs.socialGuardEnabled
         binding.swAntiUninstall.isChecked = app.prefs.antiUninstallDuringLock
+        binding.swAntiUninstallAlways.isChecked = app.prefs.antiUninstallAlways
         val act = requireActivity() as MainActivity
         binding.swSafeSearch.setOnCheckedChangeListener { _, checked ->
             app.prefs.safeSearchEnabled = checked
@@ -183,6 +216,14 @@ class SettingsFragment : Fragment() {
             }
             app.prefs.antiUninstallDuringLock = checked
         }
+        binding.swAntiUninstallAlways.setOnCheckedChangeListener { _, checked ->
+            if (!checked) {
+                binding.swAntiUninstallAlways.isChecked = true
+                requestUnlockAlwaysGuard(app)
+                return@setOnCheckedChangeListener
+            }
+            app.prefs.antiUninstallAlways = true
+        }
         binding.tvDnsPresetValue.text = app.prefs.dnsPreset.label
         binding.tvBlocklistCounts.text =
             "Loaded: ${app.blocklist.adDomainCount} ad domains • ${app.blocklist.adultDomainCount} adult domains"
@@ -206,12 +247,27 @@ class SettingsFragment : Fragment() {
     }
 
     private fun isLockedByAntiTamper(app: FocusGuardApp): Boolean =
-        app.prefs.antiUninstallDuringLock && app.appLockManager.getActiveLocks().isNotEmpty()
+        app.prefs.antiUninstallAlways ||
+            (app.prefs.antiUninstallDuringLock && app.appLockManager.getActiveLocks().isNotEmpty())
+
+    private fun requestUnlockAlwaysGuard(app: FocusGuardApp) {
+        if (app.appLockManager.getActiveLocks().isNotEmpty()) {
+            showAntiTamperBlockedToast()
+            return
+        }
+        val intent = Intent(requireContext(), AlarmDismissActivity::class.java).apply {
+            putExtra(AlarmDismissActivity.EXTRA_UNLOCK_SETTINGS_MODE, true)
+            putExtra(AlarmScheduler.EXTRA_LABEL, "Unlock Anti-Uninstall")
+            putExtra(AlarmScheduler.EXTRA_DIFFICULTY, ParagraphDifficulty.LONG.id)
+            putExtra(AlarmScheduler.EXTRA_ACCURACY, 85)
+        }
+        unlockAlwaysGuardLauncher.launch(intent)
+    }
 
     private fun showAntiTamperBlockedToast() {
         Toast.makeText(
             requireContext(),
-            "Locked until your active 24-hour cooldown expires",
+            "Protected — turn off Always-On (read paragraph) or wait for 24h lock to expire",
             Toast.LENGTH_SHORT
         ).show()
     }

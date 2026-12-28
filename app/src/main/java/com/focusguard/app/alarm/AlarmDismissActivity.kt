@@ -52,6 +52,7 @@ class AlarmDismissActivity : AppCompatActivity() {
     private var matchedIndices: Set<Int> = emptySet()
     private var requiredAccuracyPct = 85
     private var alarmLabel = "Wake up"
+    private var unlockSettingsMode = false
 
     private val restartListenerTask = Runnable {
         if (!dismissed && !typingFallbackVisible) {
@@ -67,6 +68,7 @@ class AlarmDismissActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         alarmLabel = intent.getStringExtra(AlarmScheduler.EXTRA_LABEL) ?: "Wake up"
+        unlockSettingsMode = intent.getBooleanExtra(EXTRA_UNLOCK_SETTINGS_MODE, false)
         val diff = ParagraphDifficulty.fromId(intent.getStringExtra(AlarmScheduler.EXTRA_DIFFICULTY))
         requiredAccuracyPct = intent.getIntExtra(AlarmScheduler.EXTRA_ACCURACY, 85).coerceIn(60, 100)
 
@@ -75,14 +77,18 @@ class AlarmDismissActivity : AppCompatActivity() {
         wordRanges = computeWordRanges(paragraph)
 
         binding.tvAlarmLabel.text = alarmLabel
-        binding.tvTargetBadge.text = "Read aloud • Goal $requiredAccuracyPct%"
+        binding.tvTargetBadge.text = if (unlockSettingsMode) {
+            "Read aloud to unlock • Goal $requiredAccuracyPct%"
+        } else {
+            "Read aloud • Goal $requiredAccuracyPct%"
+        }
         renderParagraphProgress()
         updateProgressUi(0)
 
-        // Prevent swiping back to silence the alarm
+        // Prevent swiping back to silence the alarm (allow back when merely unlocking settings)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (dismissed) finish()
+                if (dismissed || unlockSettingsMode) finish()
             }
         })
 
@@ -360,24 +366,36 @@ class AlarmDismissActivity : AppCompatActivity() {
     private fun completeDismiss(summary: String) {
         if (dismissed) return
         dismissed = true
-        lastDismissedAtMs = System.currentTimeMillis()
         stopListening(restoreVolume = false)
-        sendServiceAction(AlarmRingingService.ACTION_STOP)
-
-        (application as FocusGuardApp).eventLogs.record(
-            EventType.ALARM,
-            alarmLabel,
-            summary
-        )
+        if (unlockSettingsMode) {
+            (application as FocusGuardApp).eventLogs.record(
+                EventType.LOCK,
+                "Anti-uninstall unlocked",
+                "Verified paragraph read aloud"
+            )
+            setResult(RESULT_OK)
+        } else {
+            lastDismissedAtMs = System.currentTimeMillis()
+            sendServiceAction(AlarmRingingService.ACTION_STOP)
+            (application as FocusGuardApp).eventLogs.record(
+                EventType.ALARM,
+                alarmLabel,
+                summary
+            )
+        }
 
         binding.progressRead.progress = 100
         binding.tvAccuracy.text = "100% — Done!"
-        binding.tvStatusHint.text = "Good morning. Alarm turned off."
+        binding.tvStatusHint.text = if (unlockSettingsMode) {
+            "Unlocked. You can now change protection settings."
+        } else {
+            "Good morning. Alarm turned off."
+        }
         binding.btnMicToggle.isEnabled = false
         binding.btnToggleFallback.isEnabled = false
         binding.btnNewParagraph.isEnabled = false
 
-        handler.postDelayed({ finish() }, 900L)
+        handler.postDelayed({ finish() }, 700L)
     }
 
     private fun renderParagraphProgress() {
@@ -403,6 +421,7 @@ class AlarmDismissActivity : AppCompatActivity() {
     }
 
     private fun sendServiceAction(action: String) {
+        if (unlockSettingsMode) return
         runCatching {
             startService(Intent(this, AlarmRingingService::class.java).apply { this.action = action })
         }
@@ -453,6 +472,7 @@ class AlarmDismissActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val EXTRA_UNLOCK_SETTINGS_MODE = "extra_unlock_settings_mode"
         private const val MAX_CONSECUTIVE_HARD_ERRORS = 4
         // SpeechRecognizer.ERROR_SERVER_DISCONNECTED (API 31+)
         private const val ERROR_SERVER_DISCONNECTED = 11

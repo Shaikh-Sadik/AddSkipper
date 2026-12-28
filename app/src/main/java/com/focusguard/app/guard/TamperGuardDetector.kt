@@ -20,27 +20,40 @@ object TamperGuardDetector {
         "turn off focusguard",
         "stop focusguard",
         "delete app",
-        "remove app"
+        "remove app",
+        "disable"
     )
 
     private val SAFE_PACKAGES = setOf(
         "com.android.settings",
+        "com.google.android.settings",
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",
         "com.samsung.android.lool",
         "com.samsung.android.packageinstaller",
+        "com.samsung.android.app.settings",
         "com.miui.securitycenter",
+        "com.miui.packageinstaller",
+        "com.miui.global.packageinstaller",
         "com.coloros.safecenter",
+        "com.coloros.appdetail",
         "com.oplus.safecenter",
-        "com.vivo.permissionmanager"
+        "com.oplus.appdetail",
+        "com.oneplus.security",
+        "com.vivo.permissionmanager",
+        "com.huawei.systemmanager"
     )
 
     fun isSettingsOrInstallerPackage(pkg: String): Boolean {
         if (pkg in SAFE_PACKAGES) return true
         val lower = pkg.lowercase()
-        return lower.contains("packageinstaller") || lower.contains(".settings")
+        return lower.contains("packageinstaller") ||
+            lower.contains(".settings") ||
+            lower.contains("appdetail") ||
+            lower.contains("securitycenter") ||
+            lower.contains("safecenter")
     }
 
     /**
@@ -52,7 +65,8 @@ object TamperGuardDetector {
         pkg: String,
         ownPkg: String,
         appName: String,
-        visibleTexts: List<String>
+        visibleTexts: List<String>,
+        isKnownInstallerDialog: Boolean = false
     ): Boolean {
         if (!isSettingsOrInstallerPackage(pkg) || visibleTexts.isEmpty()) return false
         val nameLower = appName.lowercase()
@@ -70,6 +84,7 @@ object TamperGuardDetector {
             if (!hasDestructiveControl && DESTRUCTIVE_WORDS.any { t.contains(it) }) {
                 hasDestructiveControl = true
             }
+            if (isKnownInstallerDialog && t.contains("uninstall") && mentionsSelf) return true
             if (mentionsSelf && hasDestructiveControl) return true
         }
         return false

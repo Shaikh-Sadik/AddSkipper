@@ -1,9 +1,13 @@
 package com.focusguard.app.alarm
 
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.core.app.NotificationCompat
 import com.focusguard.app.FocusGuardApp
+import com.focusguard.app.R
 import com.focusguard.app.core.EventType
 
 /**
@@ -37,6 +41,24 @@ class ExternalAlarmReceiver : BroadcastReceiver() {
             putExtra(AlarmScheduler.EXTRA_DIFFICULTY, ParagraphDifficulty.MEDIUM.id)
             putExtra(AlarmScheduler.EXTRA_ACCURACY, 85)
         }
+        val fullScreenPi = PendingIntent.getActivity(
+            context,
+            6002,
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(context, FocusGuardApp.CHANNEL_ALARM)
+            .setSmallIcon(R.drawable.ic_alarm)
+            .setContentTitle(label)
+            .setContentText("Read the English paragraph aloud to stop the alarm")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(fullScreenPi)
+            .setFullScreenIntent(fullScreenPi, true)
+            .build()
+        context.getSystemService(NotificationManager::class.java)?.notify(2003, notif)
         runCatching { context.startActivity(dismissIntent) }
     }
 

@@ -90,11 +90,23 @@ class AlarmsFragment : Fragment(), RefreshableFragment {
         binding.btnImportClockAlarm.setOnClickListener {
             val triggerMs = detectedClockAlarmMs ?: return@setOnClickListener
             val cal = Calendar.getInstance().apply { timeInMillis = triggerMs }
+            val h = cal.get(Calendar.HOUR_OF_DAY)
+            val m = cal.get(Calendar.MINUTE)
+            val duplicate = store.list().any { it.hour == h && it.minute == m }
+            if (duplicate) {
+                Toast.makeText(
+                    requireContext(),
+                    "That alarm time is already in FocusGuard. Android only shares the soonest Clock alarm — every Clock alarm is auto-caught when it rings.",
+                    Toast.LENGTH_LONG
+                ).show()
+                refreshClockSyncCard()
+                return@setOnClickListener
+            }
             val imported = store.save(
                 AlarmItem(
                     id = 0,
-                    hour = cal.get(Calendar.HOUR_OF_DAY),
-                    minute = cal.get(Calendar.MINUTE),
+                    hour = h,
+                    minute = m,
                     label = detectedClockLabel,
                     enabled = true,
                     repeatDaysMask = 0,
@@ -108,6 +120,7 @@ class AlarmsFragment : Fragment(), RefreshableFragment {
                 "Imported ${imported.formattedTime12().first} ${imported.formattedTime12().second} alarm",
                 Toast.LENGTH_SHORT
             ).show()
+            refreshClockSyncCard()
             refreshList()
         }
     }
@@ -158,15 +171,25 @@ class AlarmsFragment : Fragment(), RefreshableFragment {
         val creatorPkg = next?.showIntent?.creatorPackage
         if (next != null && creatorPkg != ctx.packageName) {
             detectedClockAlarmMs = next.triggerTime
+            val cal = Calendar.getInstance().apply { timeInMillis = next.triggerTime }
+            val alreadyAdded = store.list().any {
+                it.hour == cal.get(Calendar.HOUR_OF_DAY) && it.minute == cal.get(Calendar.MINUTE)
+            }
             val appName = if (!creatorPkg.isNullOrBlank()) SystemSafety.getAppLabel(ctx, creatorPkg) else "Clock"
             detectedClockLabel = "$appName Alarm"
             val fmt = SimpleDateFormat("EEE, h:mm a", Locale.getDefault())
-            binding.tvNextClockAlarm.text = "Next: ${fmt.format(Date(next.triggerTime))} • $appName"
+            binding.tvNextClockAlarm.text = if (alreadyAdded) {
+                "Next: ${fmt.format(Date(next.triggerTime))} • $appName (already added; Android shares only the soonest)"
+            } else {
+                "Next: ${fmt.format(Date(next.triggerTime))} • $appName"
+            }
             binding.btnImportClockAlarm.visibility = View.VISIBLE
+            binding.btnImportClockAlarm.isEnabled = !alreadyAdded
+            binding.btnImportClockAlarm.text = if (alreadyAdded) "Imported" else "Import"
         } else {
             detectedClockAlarmMs = null
             binding.tvNextClockAlarm.text = if (listenerReady) {
-                "No upcoming Clock app alarm scheduled"
+                "All ringing Clock alarms are auto-caught"
             } else {
                 "Allow Notification Access to catch alarms from Clock apps"
             }

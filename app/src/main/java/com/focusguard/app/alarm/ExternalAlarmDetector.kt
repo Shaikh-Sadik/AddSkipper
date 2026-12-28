@@ -16,10 +16,11 @@ object ExternalAlarmDetector {
         "alarm in ",
         "ringing in ",
         "missed alarm",
-        "dismiss now"
+        "stopwatch",
+        "lap "
     )
 
-    private val DISMISS_KEYWORDS = listOf("dismiss", "stop", "turn off", "end alarm", "cancel")
+    private val DISMISS_KEYWORDS = listOf("dismiss", "stop", "turn off", "end alarm", "cancel", "off")
 
     fun isRingingAlarmNotification(
         pkg: String,
@@ -39,6 +40,7 @@ object ExternalAlarmDetector {
 
         // Never intercept upcoming/snoozed pre-alerts or missed-alarm summaries
         if (IGNORE_PHRASES.any { combined.contains(it) }) return false
+        if (combined.contains("dismiss now") && !isOngoing) return false
 
         // Ignore countdown timers unless explicitly labeled as an alarm
         val looksLikeTimer = (ch.contains("timer") || combined.contains("timer")) &&
@@ -48,13 +50,17 @@ object ExternalAlarmDetector {
         if (!isKnownClockPkg && !isAlarmCategory) return false
 
         // Strong signals that the alarm is actively firing right now
-        val channelSaysFiring = ch.contains("firing") || ch.contains("alarm_alert") || ch.contains("ringing")
+        val channelSaysFiring = ch.contains("firing") || ch.contains("alarm_alert") ||
+            ch.contains("ringing") || ch.contains("alarm_channel") || ch.contains("clock_alarm")
         val textSaysFiring = combined.contains("firing") || combined.contains("ringing")
         val alarmOngoing = isAlarmCategory && (isOngoing || hasDismissAction)
-        val clockWithDismiss = isKnownClockPkg && (hasDismissAction || isOngoing) &&
+        val clockWithDismiss = isKnownClockPkg && hasDismissAction &&
+            !combined.contains("dismiss now")
+        val clockOngoingAlarm = isKnownClockPkg && isOngoing &&
             (isAlarmCategory || ch.contains("alarm") || ch.contains("alert") || combined.contains("alarm"))
 
-        return alarmOngoing || clockWithDismiss || (isKnownClockPkg && (channelSaysFiring || textSaysFiring))
+        return alarmOngoing || clockWithDismiss || clockOngoingAlarm ||
+            (isKnownClockPkg && (channelSaysFiring || textSaysFiring))
     }
 
     /**
@@ -64,7 +70,7 @@ object ExternalAlarmDetector {
         for ((index, rawTitle) in actionTitles.withIndex()) {
             val t = rawTitle.trim().lowercase()
             if (t.isEmpty() || t.contains("snooze") || t.contains("later") || t.contains("+")) continue
-            if (DISMISS_KEYWORDS.any { t == it || t.contains(it) }) {
+            if (t == "off" || DISMISS_KEYWORDS.any { it != "off" && (t == it || t.contains(it)) }) {
                 return index
             }
         }

@@ -127,11 +127,13 @@ class ShieldFragment : Fragment(), RefreshableFragment {
             refreshUi()
         }
         binding.swAdultBlock.setOnCheckedChangeListener { _, checked ->
-            if (!checked && app.prefs.antiUninstallDuringLock && app.appLockManager.getActiveLocks().isNotEmpty()) {
+            val locked = app.prefs.antiUninstallAlways ||
+                (app.prefs.antiUninstallDuringLock && app.appLockManager.getActiveLocks().isNotEmpty())
+            if (!checked && locked) {
                 binding.swAdultBlock.isChecked = true
                 android.widget.Toast.makeText(
                     ctx,
-                    "Locked until your active 24-hour cooldown expires",
+                    "Locked by Anti-Uninstall protection",
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
                 return@setOnCheckedChangeListener
@@ -224,6 +226,23 @@ class ShieldFragment : Fragment(), RefreshableFragment {
             desc = "Catches ringing alarms from Google/Samsung/system Clock",
             ok = SystemSafety.isNotificationListenerEnabled(ctx),
             onClick = { SystemSafety.openNotificationListenerSettings(ctx) }
+        )
+
+        addHealthRow(
+            title = "Uninstall Protection (Device Admin)",
+            desc = "Stops Android from uninstalling FocusGuard directly",
+            ok = SystemSafety.isDeviceAdminActive(ctx),
+            onClick = {
+                val comp = android.content.ComponentName(ctx, com.focusguard.app.guard.GuardDeviceAdminReceiver::class.java)
+                val intent = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                    putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, comp)
+                    putExtra(
+                        android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                        "Prevents uninstalling FocusGuard directly from your home screen or Settings."
+                    )
+                }
+                startActivity(intent)
+            }
         )
 
         addHealthRow(

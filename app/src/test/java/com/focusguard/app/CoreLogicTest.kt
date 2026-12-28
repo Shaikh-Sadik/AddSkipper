@@ -519,5 +519,29 @@ object CoreLogicTest {
             "Ignores unrelated launcher icon",
             TamperGuardDetector.findMatchingLockedApp(listOf("Camera"), listOf(chromeLock)) == null
         )
+        check(
+            "Blocks installer dialog with uninstall text",
+            TamperGuardDetector.isTamperingWithSelf(
+                "com.miui.packageinstaller", own, "FocusGuard",
+                listOf("FocusGuard", "Uninstall this app?", "Cancel", "OK"),
+                isKnownInstallerDialog = true
+            )
+        )
+        check(
+            "Detects OEM Clock alarm without firing channel name",
+            ExternalAlarmDetector.isRingingAlarmNotification(
+                pkg = "com.oneplus.deskclock", ownPkg = own, isKnownClockPkg = true,
+                isAlarmCategory = false, isOngoing = false, channelId = "alarm_channel",
+                title = "Wake up", text = "6:00 AM", hasDismissAction = true
+            )
+        )
+        check(
+            "Ignores Clock stopwatch notification",
+            !ExternalAlarmDetector.isRingingAlarmNotification(
+                pkg = "com.google.android.deskclock", ownPkg = own, isKnownClockPkg = true,
+                isAlarmCategory = false, isOngoing = true, channelId = "stopwatch",
+                title = "Stopwatch", text = "00:12.3", hasDismissAction = true
+            )
+        )
     }
 }

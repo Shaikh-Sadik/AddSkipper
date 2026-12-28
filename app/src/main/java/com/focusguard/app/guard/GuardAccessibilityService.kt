@@ -76,12 +76,11 @@ class GuardAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 0b. Optional anti-uninstall guard: while any 24h lock is active, block FocusGuard's own
-        //     Uninstall / Force Stop / Clear Data / Deactivate Admin / Disable Accessibility screens.
-        if (prefs.antiUninstallDuringLock &&
-            TamperGuardDetector.isSettingsOrInstallerPackage(pkg) &&
-            lockManager.getActiveLocks().isNotEmpty()
-        ) {
+        // 0b. Anti-uninstall guard: blocks FocusGuard's own Uninstall / Force Stop / Clear Data /
+        //     Deactivate Admin / Disable Accessibility screens when Always-On OR during a 24h lock.
+        val tamperGuardActive = prefs.antiUninstallAlways ||
+            (prefs.antiUninstallDuringLock && lockManager.getActiveLocks().isNotEmpty())
+        if (tamperGuardActive && TamperGuardDetector.isSettingsOrInstallerPackage(pkg)) {
             if (detectAndBlockSelfTamper(pkg)) return
         }
 
@@ -294,50 +293,64 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     private fun detectAndBlockSelfTamper(pkg: String): Boolean {
-        val now = System.currentTimeMillis()
-        if (now - lastTamperBounceMs < 800L) return false
-        val root = rootInActiveWindow ?: return false
-        val texts = ArrayList<String>(64)
-        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
-        queue.add(root to 0)
-        var visited = 0
+        val roots = collectCandidateRoots(pkg)
+        if (roots.isEmpty()) return false
+        val texts = ArrayList<String>(80)
 
         try {
-            while (queue.isNotEmpty() && visited < 120) {
-                val (node, depth) = queue.removeFirst()
-                val isRoot = node === root
+            for (root in roots) {
+                val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+                queue.add(root to 0)
+                var visited = 0
                 try {
-                    visited++
-                    if (depth > 16 || !node.isVisibleToUser) continue
-                    node.text?.toString()?.let { if (it.isNotBlank()) texts.add(it) }
-                    node.contentDescription?.toString()?.let { if (it.isNotBlank()) texts.add(it) }
-                    for (i in 0 until node.childCount) {
-                        val child = node.getChild(i) ?: continue
-                        queue.add(child to (depth + 1))
+                    while (queue.isNotEmpty() && visited < 140) {
+                        val (node, depth) = queue.removeFirst()
+                        val isRoot = node === root
+                        try {
+                            visited++
+                            if (depth > 18 || !node.isVisibleToUser) continue
+                            node.text?.toString()?.let { if (it.isNotBlank()) texts.add(it) }
+                            node.contentDescription?.toString()?.let { if (it.isNotBlank()) texts.add(it) }
+                            for (i in 0 until node.childCount) {
+                                val child = node.getChild(i) ?: continue
+                                queue.add(child to (depth + 1))
+                            }
+                        } finally {
+                            if (!isRoot) recycleCompat(node)
+                        }
                     }
                 } finally {
-                    if (!isRoot) recycleCompat(node)
+                    while (queue.isNotEmpty()) {
+                        val (remaining, _) = queue.removeFirst()
+                        if (remaining !== root) recycleCompat(remaining)
+                    }
                 }
             }
         } finally {
-            while (queue.isNotEmpty()) {
-                val (remaining, _) = queue.removeFirst()
-                if (remaining !== root) recycleCompat(remaining)
-            }
-            recycleCompat(root)
+            for (r in roots) recycleCompat(r)
         }
 
         val appName = getString(com.focusguard.app.R.string.app_name)
-        if (TamperGuardDetector.isTamperingWithSelf(pkg, packageName, appName, texts)) {
-            lastTamperBounceMs = now
+        val isInstaller = pkg.lowercase().contains("packageinstaller")
+        if (TamperGuardDetector.isTamperingWithSelf(pkg, packageName, appName, texts, isInstaller)) {
+            // Always bounce Home immediately; only throttle log & toast spam
             performGlobalAction(GLOBAL_ACTION_HOME)
-            eventLogs.record(EventType.LOCK, "Uninstall/stop blocked", "Active 24h lock protects FocusGuard")
-            mainHandler.post {
-                Toast.makeText(
-                    applicationContext,
-                    "FocusGuard cannot be stopped or uninstalled while a 24h lock is active",
-                    Toast.LENGTH_SHORT
-                ).show()
+            val now = System.currentTimeMillis()
+            if (now - lastTamperBounceMs > 1200L) {
+                lastTamperBounceMs = now
+                val why = if (prefs.antiUninstallAlways) {
+                    "Protect FocusGuard Always is ON"
+                } else {
+                    "Active 24h lock protects FocusGuard"
+                }
+                eventLogs.record(EventType.LOCK, "Uninstall/stop blocked", why)
+                mainHandler.post {
+                    Toast.makeText(
+                        applicationContext,
+                        "FocusGuard cannot be stopped or uninstalled ($why)",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
             return true
         }

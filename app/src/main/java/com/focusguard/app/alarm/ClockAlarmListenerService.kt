@@ -1,11 +1,15 @@
 package com.focusguard.app.alarm
 
 import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.focusguard.app.FocusGuardApp
+import com.focusguard.app.R
 import com.focusguard.app.core.EventType
 import com.focusguard.app.core.SystemSafety
 
@@ -134,10 +138,30 @@ class ClockAlarmListenerService : NotificationListenerService() {
             putExtra(AlarmScheduler.EXTRA_DIFFICULTY, ParagraphDifficulty.MEDIUM.id)
             putExtra(AlarmScheduler.EXTRA_ACCURACY, 85)
         }
+        // Use a full-screen intent notification so Android 10-14 never blocks background launch
+        val fullScreenPi = PendingIntent.getActivity(
+            this,
+            6001,
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(this, FocusGuardApp.CHANNEL_ALARM)
+            .setSmallIcon(R.drawable.ic_alarm)
+            .setContentTitle(label)
+            .setContentText("Read the English paragraph aloud to stop the alarm")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(fullScreenPi)
+            .setFullScreenIntent(fullScreenPi, true)
+            .build()
+        getSystemService(NotificationManager::class.java)?.notify(EXTERNAL_NOTIF_ID, notif)
         runCatching { startActivity(dismissIntent) }
     }
 
     companion object {
+        private const val EXTERNAL_NOTIF_ID = 2002
         private const val TRIGGER_COOLDOWN_MS = 30_000L
         private const val POST_DISMISS_COOLDOWN_MS = 20_000L
     }
