@@ -162,7 +162,12 @@
             </intent-filter>
         </receiver>
 
-        <!-- Optional Device Admin uninstall protection -->
+        <!-- Auto-unhide receiver for Device Owner 24h locks -->
+        <receiver
+            android:name=".guard.UnlockAppReceiver"
+            android:exported="false" />
+
+        <!-- Optional Device Admin / Device Owner uninstall protection -->
         <receiver
             android:name=".guard.GuardDeviceAdminReceiver"
             android:exported="true"

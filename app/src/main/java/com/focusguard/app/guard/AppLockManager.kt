@@ -85,6 +85,8 @@ class AppLockManager(private val context: Context) {
             locks[packageName] = entry
             persistLocked()
         }
+        // If Device Owner mode is active, literally hide the app icon from Home/drawer/Recents
+        DeviceOwnerHelper.hideLockedApp(context, packageName, entry.lockedUntilMs)
         return entry
     }
 
@@ -92,18 +94,24 @@ class AppLockManager(private val context: Context) {
         val nowWall = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
         val bootCount = currentBootCount()
+        var expired = false
 
-        synchronized(lock) {
+        val result = synchronized(lock) {
             ensureLoaded()
             val entry = locks[packageName] ?: return null
-            return if (entry.remainingMs(nowWall, nowElapsed, bootCount) > 0L) {
+            if (entry.remainingMs(nowWall, nowElapsed, bootCount) > 0L) {
                 entry
             } else {
                 locks.remove(packageName)
                 persistLocked()
+                expired = true
                 null
             }
         }
+        if (expired) {
+            DeviceOwnerHelper.unhideApp(context, packageName)
+        }
+        return result
     }
 
     fun getActiveLocks(): List<AppLockEntry> {
@@ -111,6 +119,7 @@ class AppLockManager(private val context: Context) {
         val nowElapsed = SystemClock.elapsedRealtime()
         val bootCount = currentBootCount()
         var dirty = false
+        val expiredPkgs = ArrayList<String>()
 
         val result = synchronized(lock) {
             ensureLoaded()
@@ -121,12 +130,16 @@ class AppLockManager(private val context: Context) {
                 if (entry.remainingMs(nowWall, nowElapsed, bootCount) > 0L) {
                     active.add(entry)
                 } else {
+                    expiredPkgs.add(entry.packageName)
                     it.remove()
                     dirty = true
                 }
             }
             if (dirty) persistLocked()
             active.sortedByDescending { it.remainingMs(nowWall, nowElapsed, bootCount) }
+        }
+        for (pkg in expiredPkgs) {
+            DeviceOwnerHelper.unhideApp(context, pkg)
         }
         return result
     }

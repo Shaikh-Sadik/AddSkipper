@@ -57,6 +57,14 @@ class AppPrefs(context: Context) {
         get() = sp.getBoolean(KEY_ANTI_UNINSTALL_ALWAYS, false)
         set(value) = sp.edit().putBoolean(KEY_ANTI_UNINSTALL_ALWAYS, value).apply()
 
+    var osUninstallBlocked: Boolean
+        get() = sp.getBoolean(KEY_OS_UNINSTALL_BLOCKED, false)
+        set(value) = sp.edit().putBoolean(KEY_OS_UNINSTALL_BLOCKED, value).apply()
+
+    var hiddenPackagesSet: Set<String>
+        get() = sp.getStringSet(KEY_HIDDEN_PACKAGES, emptySet())?.toSet() ?: emptySet()
+        set(value) = sp.edit().putStringSet(KEY_HIDDEN_PACKAGES, value).apply()
+
     var dnsPreset: DnsPreset
         get() = DnsPreset.fromId(sp.getString(KEY_DNS_PRESET, DnsPreset.CLOUDFLARE_FAMILY.id))
         set(value) = sp.edit().putString(KEY_DNS_PRESET, value.id).apply()
@@ -144,6 +152,8 @@ class AppPrefs(context: Context) {
         private const val KEY_INTERCEPT_CLOCK_ALARMS = "intercept_clock_alarms"
         private const val KEY_ANTI_UNINSTALL_LOCK = "anti_uninstall_during_lock"
         private const val KEY_ANTI_UNINSTALL_ALWAYS = "anti_uninstall_always"
+        private const val KEY_OS_UNINSTALL_BLOCKED = "os_uninstall_blocked"
+        private const val KEY_HIDDEN_PACKAGES = "hidden_packages_set"
         private const val KEY_DNS_PRESET = "dns_preset"
         private const val KEY_ADS_BLOCKED = "ads_blocked_count"
         private const val KEY_ADULT_BLOCKED = "adult_blocked_count"

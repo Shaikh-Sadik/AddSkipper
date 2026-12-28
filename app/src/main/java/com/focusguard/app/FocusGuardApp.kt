@@ -8,6 +8,7 @@ import com.focusguard.app.core.AppPrefs
 import com.focusguard.app.core.EventLogStore
 import com.focusguard.app.dns.BlocklistStore
 import com.focusguard.app.guard.AppLockManager
+import com.focusguard.app.guard.DeviceOwnerHelper
 
 class FocusGuardApp : Application() {
 
@@ -30,6 +31,7 @@ class FocusGuardApp : Application() {
         appLockManager = AppLockManager(this)
         createNotificationChannels()
         AlarmScheduler.rescheduleAllEnabled(this)
+        DeviceOwnerHelper.reconcileHiddenApps(this, appLockManager.getActiveLocks())
     }
 
     private fun createNotificationChannels() {

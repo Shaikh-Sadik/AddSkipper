@@ -2,7 +2,10 @@ package com.focusguard.app.ui
 
 import android.app.Activity
 import android.app.admin.DevicePolicyManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -22,6 +25,7 @@ import com.focusguard.app.core.DnsPreset
 import com.focusguard.app.core.SystemSafety
 import com.focusguard.app.databinding.FragmentSettingsBinding
 import com.focusguard.app.dns.BlocklistUpdater
+import com.focusguard.app.guard.DeviceOwnerHelper
 import com.focusguard.app.guard.GuardDeviceAdminReceiver
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
@@ -33,14 +37,32 @@ class SettingsFragment : Fragment() {
 
     private var _binding: FragmentSettingsBinding? = null
     private val binding get() = _binding!!
+    private var pendingUnlockAction: String = ACTION_UNLOCK_ALWAYS
 
     private val unlockAlwaysGuardLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
         if (res.resultCode == Activity.RESULT_OK && _binding != null) {
+            val ctx = requireContext()
             val app = requireActivity().application as FocusGuardApp
-            app.prefs.antiUninstallAlways = false
-            Toast.makeText(requireContext(), "Protect FocusGuard Always turned OFF", Toast.LENGTH_SHORT).show()
+            when (pendingUnlockAction) {
+                ACTION_UNLOCK_OS_UNINSTALL -> {
+                    DeviceOwnerHelper.setUninstallBlocked(ctx, false)
+                    Toast.makeText(ctx, "OS-level uninstall lock turned OFF", Toast.LENGTH_SHORT).show()
+                }
+                ACTION_RELEASE_DO -> {
+                    val released = DeviceOwnerHelper.clearDeviceOwnerSafely(ctx, app.appLockManager.getActiveLocks())
+                    Toast.makeText(
+                        ctx,
+                        if (released) "All apps unhidden and Device Owner removed" else "Could not remove Device Owner",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                else -> {
+                    app.prefs.antiUninstallAlways = false
+                    Toast.makeText(ctx, "Protect FocusGuard Always turned OFF", Toast.LENGTH_SHORT).show()
+                }
+            }
             refreshMeta()
         }
     }
@@ -167,6 +189,31 @@ class SettingsFragment : Fragment() {
                 .setNegativeButton("Cancel", null)
                 .show()
         }
+
+        binding.btnCopyAdb.setOnClickListener {
+            val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("FocusGuard ADB", DeviceOwnerHelper.ADB_COMMAND))
+            Toast.makeText(requireContext(), "ADB command copied", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnReleaseDeviceOwner.setOnClickListener {
+            if (app.appLockManager.getActiveLocks().isNotEmpty()) {
+                Toast.makeText(
+                    requireContext(),
+                    "Wait until active 24-hour locks expire before removing Device Owner",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Remove Device Owner?")
+                .setMessage("Unhides every app FocusGuard hid, turns off OS-level uninstall lock, and restores your phone to normal. Requires reading a long English paragraph aloud.")
+                .setPositiveButton("Continue") { _, _ ->
+                    launchParagraphUnlock(ACTION_RELEASE_DO, "Remove Device Owner")
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
     }
 
     override fun onResume() {
@@ -235,7 +282,12 @@ class SettingsFragment : Fragment() {
         }
 
         val isAdmin = SystemSafety.isDeviceAdminActive(ctx)
-        if (isAdmin) {
+        val isDo = DeviceOwnerHelper.isDeviceOwner(ctx)
+        if (isDo) {
+            binding.tvDeviceAdminState.text = "Device Owner active — managed protection enabled"
+            binding.tvDeviceAdminAction.text = "MDM"
+            binding.tvDeviceAdminAction.setTextColor(ContextCompat.getColor(ctx, R.color.accent_emerald))
+        } else if (isAdmin) {
             binding.tvDeviceAdminState.text = "Active — extra uninstall friction enabled"
             binding.tvDeviceAdminAction.text = "Disable"
             binding.tvDeviceAdminAction.setTextColor(ContextCompat.getColor(ctx, R.color.accent_amber))
@@ -243,6 +295,45 @@ class SettingsFragment : Fragment() {
             binding.tvDeviceAdminState.text = "Inactive — tap to enable Device Admin"
             binding.tvDeviceAdminAction.text = "Enable"
             binding.tvDeviceAdminAction.setTextColor(ContextCompat.getColor(ctx, R.color.accent_emerald))
+        }
+
+        if (isDo) {
+            binding.tvDeviceOwnerBadge.text = "ACTIVE"
+            binding.tvDeviceOwnerBadge.setBackgroundResource(R.drawable.bg_pill_emerald)
+            binding.tvDeviceOwnerBadge.setTextColor(ContextCompat.getColor(ctx, R.color.accent_emerald))
+            val hiddenCount = DeviceOwnerHelper.hiddenAppsCount(ctx)
+            binding.tvDeviceOwnerDesc.text =
+                "Locked apps are literally hidden by Android OS ($hiddenCount hidden right now) and auto-restore when their 24h lock expires."
+            binding.tvAdbCommand.visibility = View.GONE
+            binding.btnCopyAdb.visibility = View.GONE
+            binding.panelDeviceOwnerActive.visibility = View.VISIBLE
+
+            binding.swOsUninstallBlock.setOnCheckedChangeListener(null)
+            binding.swOsUninstallBlock.isChecked = DeviceOwnerHelper.isUninstallBlocked(ctx)
+            binding.swOsUninstallBlock.setOnCheckedChangeListener { _, checked ->
+                if (!checked) {
+                    binding.swOsUninstallBlock.isChecked = true
+                    if (app.appLockManager.getActiveLocks().isNotEmpty()) {
+                        showAntiTamperBlockedToast()
+                    } else {
+                        launchParagraphUnlock(ACTION_UNLOCK_OS_UNINSTALL, "Unlock OS Uninstall")
+                    }
+                    return@setOnCheckedChangeListener
+                }
+                val ok = DeviceOwnerHelper.setUninstallBlocked(ctx, true)
+                Toast.makeText(
+                    ctx,
+                    if (ok) "OS-level uninstall lock enabled" else "Failed to enable uninstall lock",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            binding.tvDeviceOwnerBadge.text = "OFF"
+            binding.tvDeviceOwnerBadge.setBackgroundResource(R.drawable.bg_pill_amber)
+            binding.tvDeviceOwnerBadge.setTextColor(ContextCompat.getColor(ctx, R.color.accent_amber))
+            binding.tvAdbCommand.visibility = View.VISIBLE
+            binding.btnCopyAdb.visibility = View.VISIBLE
+            binding.panelDeviceOwnerActive.visibility = View.GONE
         }
     }
 
@@ -255,9 +346,14 @@ class SettingsFragment : Fragment() {
             showAntiTamperBlockedToast()
             return
         }
+        launchParagraphUnlock(ACTION_UNLOCK_ALWAYS, "Unlock Anti-Uninstall")
+    }
+
+    private fun launchParagraphUnlock(action: String, title: String) {
+        pendingUnlockAction = action
         val intent = Intent(requireContext(), AlarmDismissActivity::class.java).apply {
             putExtra(AlarmDismissActivity.EXTRA_UNLOCK_SETTINGS_MODE, true)
-            putExtra(AlarmScheduler.EXTRA_LABEL, "Unlock Anti-Uninstall")
+            putExtra(AlarmScheduler.EXTRA_LABEL, title)
             putExtra(AlarmScheduler.EXTRA_DIFFICULTY, ParagraphDifficulty.LONG.id)
             putExtra(AlarmScheduler.EXTRA_ACCURACY, 85)
         }
@@ -274,6 +370,14 @@ class SettingsFragment : Fragment() {
 
     private fun toggleDeviceAdmin() {
         val ctx = requireContext()
+        if (DeviceOwnerHelper.isDeviceOwner(ctx)) {
+            Toast.makeText(
+                ctx,
+                "Device Owner is active — use 'Remove Device Owner' below to disable it",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         val app = requireActivity().application as FocusGuardApp
         val comp = ComponentName(ctx, GuardDeviceAdminReceiver::class.java)
         val dpm = ctx.getSystemService(DevicePolicyManager::class.java) ?: return
@@ -300,5 +404,11 @@ class SettingsFragment : Fragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         _binding = null
+    }
+
+    companion object {
+        private const val ACTION_UNLOCK_ALWAYS = "unlock_always"
+        private const val ACTION_UNLOCK_OS_UNINSTALL = "unlock_os_uninstall"
+        private const val ACTION_RELEASE_DO = "release_do"
     }
 }

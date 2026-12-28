@@ -32,7 +32,15 @@ class LockedAppAdapter(
     inner class VH(private val binding: ItemLockedAppBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(entry: AppLockEntry) {
             binding.tvLockedName.text = entry.appLabel
-            binding.tvLockedReason.text = entry.reason
+            val hidden = com.focusguard.app.guard.DeviceOwnerHelper.isPackageHiddenByUs(
+                binding.root.context,
+                entry.packageName
+            )
+            binding.tvLockedReason.text = if (hidden) {
+                "${entry.reason} • Hidden by Android OS"
+            } else {
+                entry.reason
+            }
             binding.tvLockedCountdown.text = AppLockManager.formatCountdown(lockManager.remainingMs(entry))
         }
     }

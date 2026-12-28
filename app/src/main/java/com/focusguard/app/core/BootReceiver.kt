@@ -7,6 +7,8 @@ import android.net.VpnService
 import androidx.core.content.ContextCompat
 import com.focusguard.app.alarm.AlarmScheduler
 import com.focusguard.app.dns.AdBlockVpnService
+import com.focusguard.app.guard.AppLockManager
+import com.focusguard.app.guard.DeviceOwnerHelper
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -15,6 +17,7 @@ class BootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             AlarmScheduler.rescheduleAllEnabled(context)
+            DeviceOwnerHelper.reconcileHiddenApps(context, AppLockManager(context).getActiveLocks())
 
             val prefs = AppPrefs(context)
             if (prefs.vpnDesired && VpnService.prepare(context) == null) {

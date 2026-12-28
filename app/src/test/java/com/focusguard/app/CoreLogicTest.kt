@@ -9,6 +9,7 @@ import com.focusguard.app.dns.BlocklistStore
 import com.focusguard.app.dns.DnsPacketCodec
 import com.focusguard.app.guard.AppLockEntry
 import com.focusguard.app.guard.ContentDetector
+import com.focusguard.app.guard.DeviceOwnerHelper
 import com.focusguard.app.guard.SocialStrikeTracker
 import com.focusguard.app.guard.TamperGuardDetector
 import java.io.ByteArrayOutputStream
@@ -542,6 +543,18 @@ object CoreLogicTest {
                 isAlarmCategory = false, isOngoing = true, channelId = "stopwatch",
                 title = "Stopwatch", text = "00:12.3", hasDismissAction = true
             )
+        )
+        check(
+            "Device Owner allows hiding normal browser/social app",
+            DeviceOwnerHelper.canHidePackage("com.android.chrome", own, isCriticalOrPayment = false)
+        )
+        check(
+            "Device Owner refuses hiding FocusGuard itself",
+            !DeviceOwnerHelper.canHidePackage(own, own, isCriticalOrPayment = false)
+        )
+        check(
+            "Device Owner refuses hiding critical/payment apps",
+            !DeviceOwnerHelper.canHidePackage("com.google.android.apps.nbu.paisa.user", own, isCriticalOrPayment = true)
         )
     }
 }

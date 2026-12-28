@@ -37,7 +37,15 @@ Native Android app (Kotlin + Material 3, no root required) combining:
    - **Accessibility Guard** → enable FocusGuard in Android Accessibility Settings.
    - **Private DNS warning** (if shown) → set Android *Private DNS* to **Off** so Android doesn't bypass local VPN DNS filtering.
    - **Microphone** & **Notifications** (and **Exact Alarms** on Android 12+).
-   - *(Optional)* Enable **Uninstall Protection (Device Admin)** in Settings.
+   - *(Optional)* Enable **Uninstall Protection (Device Admin)** in Settings or on **Shield → Setup Health**.
+   - *(Optional, advanced)* **Device Owner Mode (True Hidden App Icons + OS Uninstall Lock):**
+     1. Install FocusGuard APK.
+     2. Temporarily remove Google/other accounts from *Android Settings → Passwords & accounts* (required by Android for Device Owner activation).
+     3. Run from PC with USB debugging enabled:
+        ```powershell
+        adb shell dpm set-device-owner com.focusguard.app/.guard.GuardDeviceAdminReceiver
+        ```
+     4. Sign back into your Google account. Locked apps are now **literally hidden** from the Home screen, app drawer, and Recents for 24 hours, auto-restore via exact `AlarmManager` wake-up, and you can toggle **OS-Level Uninstall Lock** or safely **Unhide All Apps & Remove Device Owner** anytime in **Settings**.
 
 ## Build From Source
 
