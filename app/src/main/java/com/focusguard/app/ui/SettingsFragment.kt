@@ -41,6 +41,7 @@ class SettingsFragment : Fragment() {
 
         binding.swSafeSearch.isChecked = prefs.safeSearchEnabled
         binding.swAutoLock.isChecked = prefs.lockBrowsersOnAdultSearch
+        binding.swSocialGuard.isChecked = prefs.socialGuardEnabled
 
         binding.swSafeSearch.setOnCheckedChangeListener { _, checked ->
             prefs.safeSearchEnabled = checked
@@ -49,6 +50,10 @@ class SettingsFragment : Fragment() {
 
         binding.swAutoLock.setOnCheckedChangeListener { _, checked ->
             prefs.lockBrowsersOnAdultSearch = checked
+        }
+
+        binding.swSocialGuard.setOnCheckedChangeListener { _, checked ->
+            prefs.socialGuardEnabled = checked
         }
 
         binding.rowDnsPreset.setOnClickListener {
@@ -123,8 +128,10 @@ class SettingsFragment : Fragment() {
         val app = requireActivity().application as FocusGuardApp
         binding.swSafeSearch.setOnCheckedChangeListener(null)
         binding.swAutoLock.setOnCheckedChangeListener(null)
+        binding.swSocialGuard.setOnCheckedChangeListener(null)
         binding.swSafeSearch.isChecked = app.prefs.safeSearchEnabled
         binding.swAutoLock.isChecked = app.prefs.lockBrowsersOnAdultSearch
+        binding.swSocialGuard.isChecked = app.prefs.socialGuardEnabled
         val act = requireActivity() as MainActivity
         binding.swSafeSearch.setOnCheckedChangeListener { _, checked ->
             app.prefs.safeSearchEnabled = checked
@@ -132,6 +139,9 @@ class SettingsFragment : Fragment() {
         }
         binding.swAutoLock.setOnCheckedChangeListener { _, checked ->
             app.prefs.lockBrowsersOnAdultSearch = checked
+        }
+        binding.swSocialGuard.setOnCheckedChangeListener { _, checked ->
+            app.prefs.socialGuardEnabled = checked
         }
         binding.tvDnsPresetValue.text = app.prefs.dnsPreset.label
         binding.tvBlocklistCounts.text =

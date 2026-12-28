@@ -8,6 +8,7 @@ import com.focusguard.app.dns.BlocklistStore
 import com.focusguard.app.dns.DnsPacketCodec
 import com.focusguard.app.guard.AppLockEntry
 import com.focusguard.app.guard.ContentDetector
+import com.focusguard.app.guard.SocialStrikeTracker
 import java.io.ByteArrayOutputStream
 import java.util.Calendar
 
@@ -42,6 +43,7 @@ object CoreLogicTest {
         testAppLockTamperGuard()
         testSpeechMatcherAndParagraphBank()
         testAlarmNextTrigger()
+        testSocialGuardAndStrikeTracker()
 
         println("\nSummary: $passed passed, $failed failed")
         if (failed > 0) {
@@ -335,5 +337,63 @@ object CoreLogicTest {
         val weekdayMorning = AlarmItem(3, 7, 0, "Work", true, AlarmItem.WEEKDAYS, ParagraphDifficulty.MEDIUM, 85)
         val t3 = Calendar.getInstance().apply { timeInMillis = weekdayMorning.nextTriggerTimeMs(friBase) }
         check("Weekday repeat skips Sat/Sun to Monday", t3.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY && t3.get(Calendar.DAY_OF_MONTH) == 28)
+    }
+
+    private fun testSocialGuardAndStrikeTracker() {
+        val blocked = setOf("onlyfans.com", "fansly.com", "pornhub.com")
+        val isBlocked: (String) -> Boolean = { BlocklistStore.matchesDomainSet(it, blocked) }
+
+        val nsfwSubs = listOf("r/nsfw", "r/gonewild", "r/hentai", "r/rule34", "r/porn", "r/onlyfans")
+        for (sub in nsfwSubs) {
+            check("Social blocks subreddit $sub", ContentDetector.inspectSocialContent(sub, isBlocked) != null)
+        }
+        check("Social search hard-locks r/gonewild", ContentDetector.inspectSocialSearch("r/gonewild", isBlocked)?.reason?.isSoftSocialBounce == false)
+
+        val sfwSubs = listOf("r/EarthPorn", "r/FoodPorn", "r/MapPorn", "r/SpacePorn", "r/CityPorn", "r/DesignPorn", "r/HistoryPorn", "r/essex")
+        for (sub in sfwSubs) {
+            check("Social allows SFW subreddit $sub", ContentDetector.inspectSocialContent(sub, isBlocked) == null)
+        }
+
+        val gates = listOf(
+            "NSFW",
+            "18+",
+            "NSFW • 18+",
+            "Caution: This profile may include potentially sensitive content",
+            "The following media includes potentially sensitive content.",
+            "This community contains mature content",
+            "You must be 18+ to view this community",
+            "This channel is age-restricted",
+            "This group can't be displayed because it was used to spread pornographic content.",
+            "Check out my link https://onlyfans.com/creator"
+        )
+        for (g in gates) {
+            check("Social blocks gate: '${g.take(40)}'", ContentDetector.inspectSocialContent(g, isBlocked) != null)
+        }
+
+        val benignSocial = listOf(
+            "Safe for work productivity tips",
+            "18+ years of Kotlin experience",
+            "Breaking news update from downtown",
+            "My dog learned a new trick today"
+        )
+        for (b in benignSocial) {
+            check("Social allows benign: '$b'", ContentDetector.inspectSocialContent(b, isBlocked) == null)
+        }
+
+        // Strike escalation: 1 & 2 bounce, 3 within 10 min triggers 24h lock
+        val tracker = SocialStrikeTracker(windowMs = 10 * 60_000L, lockThreshold = 3)
+        val t0 = 1_000_000L
+        val (s1, l1) = tracker.recordAndShouldLock("com.reddit.frontpage", t0)
+        val (s2, l2) = tracker.recordAndShouldLock("com.reddit.frontpage", t0 + 60_000L)
+        check("Strike 1 & 2 bounce only", s1 == 1 && !l1 && s2 == 2 && !l2)
+        // Expire old strikes after 11 minutes
+        val (sAfterExpiry, lAfterExpiry) = tracker.recordAndShouldLock("com.reddit.frontpage", t0 + 11 * 60_000L)
+        check("Old strikes expire outside 10m window", sAfterExpiry == 1 && !lAfterExpiry)
+        val (_, l2b) = tracker.recordAndShouldLock("com.reddit.frontpage", t0 + 12 * 60_000L)
+        val (s3, l3) = tracker.recordAndShouldLock("com.reddit.frontpage", t0 + 13 * 60_000L)
+        check("3rd strike inside 10m escalates to 24h lock", !l2b && s3 == 3 && l3)
+        tracker.reset("com.reddit.frontpage")
+        val (sReset, _) = tracker.recordAndShouldLock("com.reddit.frontpage", t0 + 14 * 60_000L)
+        check("Reset clears strikes cleanly", sReset == 1)
     }
 }

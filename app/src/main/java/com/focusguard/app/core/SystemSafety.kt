@@ -71,6 +71,39 @@ object SystemSafety {
         return pkg in ALWAYS_SAFE_PACKAGES || NON_SCAN_MESSAGING_HINTS.any { lower.contains(it) }
     }
 
+    private val KNOWN_SOCIAL_APPS = setOf(
+        // Reddit (official + popular clients)
+        "com.reddit.frontpage",
+        "com.reddit.app",
+        "ml.docilealligator.infinityforreddit",
+        "com.rubenmayayo.reddit",
+        "com.laurencedawson.reddit_sync",
+        // X / Twitter
+        "com.twitter.android",
+        "com.twitter.android.lite",
+        // Meta / Bluesky / Mastodon / Tumblr / Pinterest / Quora / Discord / Telegram / Snapchat
+        "com.instagram.android",
+        "com.instagram.lite",
+        "com.instagram.barcelona",
+        "com.facebook.katana",
+        "com.facebook.lite",
+        "xyz.blueskyweb.app",
+        "org.joinmastodon.android",
+        "com.tumblr",
+        "com.pinterest",
+        "com.quora.android",
+        "com.discord",
+        "org.telegram.messenger",
+        "org.telegram.messenger.web",
+        "com.snapchat.android"
+    )
+
+    fun isSocialApp(pkg: String): Boolean {
+        if (pkg in KNOWN_SOCIAL_APPS) return true
+        val lower = pkg.lowercase()
+        return lower.contains("reddit") || lower.contains("twitter") || lower.contains("bluesky")
+    }
+
     private val KNOWN_BROWSERS = setOf(
         "com.android.chrome",
         "com.chrome.beta",

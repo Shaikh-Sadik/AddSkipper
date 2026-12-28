@@ -3,8 +3,11 @@ package com.focusguard.app.guard
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 import com.focusguard.app.FocusGuardApp
 import com.focusguard.app.core.AppPrefs
 import com.focusguard.app.core.EventLogStore
@@ -25,9 +28,15 @@ class GuardAccessibilityService : AccessibilityService() {
     private lateinit var lockManager: AppLockManager
     private lateinit var eventLogs: EventLogStore
 
+    private val strikeTracker = SocialStrikeTracker()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val recentBounceLogTimes = HashMap<String, Long>()
+
     private var lastScanTimeMs = 0L
     private var lastLockOverlayMs = 0L
     private var lastLockedPkg = ""
+    private var lastSocialBounceMs = 0L
+    private var lastSocialBouncePkg = ""
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -50,22 +59,24 @@ class GuardAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 2. Skip scanning if adult shield / auto-lock is off or app is payment/messaging
-        if (!prefs.adultBlockEnabled || !prefs.lockBrowsersOnAdultSearch) return
+        // 2. Skip scanning if adult shield is off or app is payment/messaging
+        if (!prefs.adultBlockEnabled) return
         if (SystemSafety.isPaymentOrMessagingApp(pkg)) return
 
         val isBrowser = SystemSafety.isBrowser(pkg)
+        val isSocial = prefs.socialGuardEnabled && SystemSafety.isSocialApp(pkg)
+        if (!isBrowser && !isSocial && !prefs.lockBrowsersOnAdultSearch) return
 
         // Direct text-change events catch typed search queries immediately.
-        // In non-browser apps, restrict to search-bar view IDs so Notes/Docs/comments aren't locked.
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && !event.isPassword) {
+        // In non-browser apps, restrict to search-bar view IDs (or search-hinted fields on social apps)
+        // so Notes/Docs/comments aren't locked.
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && !event.isPassword && prefs.lockBrowsersOnAdultSearch) {
             val shouldInspectText = if (isBrowser) {
                 true
             } else {
                 val src = event.source
                 try {
-                    val srcId = src?.viewIdResourceName?.lowercase().orEmpty()
-                    SEARCH_BAR_HINTS.any { srcId.contains(it) }
+                    isSearchNode(src, allowHintFallback = isSocial)
                 } finally {
                     recycleCompat(src)
                 }
@@ -73,10 +84,10 @@ class GuardAccessibilityService : AccessibilityService() {
             if (shouldInspectText) {
                 val joined = event.text.joinToString(" ")
                 if (joined.length >= 3) {
-                    val result = if (isBrowser) {
-                        ContentDetector.inspectAddressOrQuery(joined) { blocklist.isAdultDomain(it) }
-                    } else {
-                        ContentDetector.inspectSearchText(joined)
+                    val result = when {
+                        isSocial -> ContentDetector.inspectSocialSearch(joined) { blocklist.isAdultDomain(it) }
+                        isBrowser -> ContentDetector.inspectAddressOrQuery(joined) { blocklist.isAdultDomain(it) }
+                        else -> ContentDetector.inspectSearchText(joined)
                     }
                     if (result != null) {
                         triggerLock(pkg, result)
@@ -86,7 +97,7 @@ class GuardAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Throttled visible-window inspection for URL bars & active search queries
+        // Throttled visible-window inspection for URL bars, search queries, and Reddit/X NSFW gates
         val now = System.currentTimeMillis()
         if (now - lastScanTimeMs < SCAN_INTERVAL_MS) return
         lastScanTimeMs = now
@@ -97,8 +108,12 @@ class GuardAccessibilityService : AccessibilityService() {
             if (SystemSafety.isCriticalSystemOrSelf(this, rootPkg)) return
             if (SystemSafety.isPaymentOrMessagingApp(rootPkg)) return
 
-            val detection = scanWindow(root, SystemSafety.isBrowser(rootPkg))
-            if (detection != null) {
+            val rootIsBrowser = SystemSafety.isBrowser(rootPkg)
+            val rootIsSocial = prefs.socialGuardEnabled && SystemSafety.isSocialApp(rootPkg)
+            val detection = scanWindow(root, rootIsBrowser, rootIsSocial) ?: return
+            if (detection.reason.isSoftSocialBounce) {
+                handleSocialBounce(rootPkg, detection)
+            } else if (prefs.lockBrowsersOnAdultSearch) {
                 triggerLock(rootPkg, detection)
             }
         } finally {
@@ -106,13 +121,15 @@ class GuardAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun scanWindow(root: AccessibilityNodeInfo, isBrowser: Boolean): DetectionResult? {
+    private fun scanWindow(root: AccessibilityNodeInfo, isBrowser: Boolean, isSocial: Boolean): DetectionResult? {
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root to 0)
         var visited = 0
+        var softBounceHit: DetectionResult? = null
+        val maxNodes = if (isSocial) MAX_SOCIAL_NODES else MAX_NODES
 
         try {
-            while (queue.isNotEmpty() && visited < MAX_NODES) {
+            while (queue.isNotEmpty() && visited < maxNodes) {
                 val (node, depth) = queue.removeFirst()
                 val isRoot = node === root
                 try {
@@ -121,20 +138,30 @@ class GuardAccessibilityService : AccessibilityService() {
 
                     val viewId = node.viewIdResourceName?.lowercase().orEmpty()
                     val text = node.text?.toString().orEmpty()
+                    val contentDesc = if (isSocial) node.contentDescription?.toString().orEmpty() else ""
 
                     if (text.length in 3..600) {
                         val isUrlBar = URL_BAR_HINTS.any { viewId.contains(it) }
-                        val isSearchBarId = SEARCH_BAR_HINTS.any { viewId.contains(it) }
-                        val isSearchField = if (isBrowser) node.isEditable || isSearchBarId else isSearchBarId
+                        val isSearchField = isSearchNode(node, allowHintFallback = isSocial, isBrowser = isBrowser)
 
-                        val hit = when {
+                        val searchHit = when {
                             isBrowser && (isUrlBar || isSearchField) ->
                                 ContentDetector.inspectAddressOrQuery(text) { blocklist.isAdultDomain(it) }
-                            !isBrowser && isSearchField ->
+                            isSocial && isSearchField ->
+                                ContentDetector.inspectSocialSearch(text) { blocklist.isAdultDomain(it) }
+                            !isBrowser && !isSocial && isSearchField ->
                                 ContentDetector.inspectSearchText(text)
                             else -> null
                         }
-                        if (hit != null) return hit
+                        if (searchHit != null) return searchHit
+
+                        if (isSocial && softBounceHit == null) {
+                            softBounceHit = ContentDetector.inspectSocialContent(text) { blocklist.isAdultDomain(it) }
+                        }
+                    }
+
+                    if (isSocial && softBounceHit == null && contentDesc.length in 3..600) {
+                        softBounceHit = ContentDetector.inspectSocialContent(contentDesc) { blocklist.isAdultDomain(it) }
                     }
 
                     val childCount = node.childCount
@@ -153,7 +180,67 @@ class GuardAccessibilityService : AccessibilityService() {
                 if (remaining !== root) recycleCompat(remaining)
             }
         }
-        return null
+        return softBounceHit
+    }
+
+    private fun isSearchNode(
+        node: AccessibilityNodeInfo?,
+        allowHintFallback: Boolean,
+        isBrowser: Boolean = false
+    ): Boolean {
+        if (node == null) return false
+        val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+        if (SEARCH_BAR_HINTS.any { viewId.contains(it) }) return true
+        if (isBrowser && node.isEditable) return true
+        if (allowHintFallback && node.isEditable) {
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                node.hintText?.toString()?.lowercase().orEmpty()
+            } else {
+                ""
+            }
+            val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+            if (hint.contains("search") || desc.contains("search")) return true
+        }
+        return false
+    }
+
+    private fun handleSocialBounce(pkg: String, result: DetectionResult) {
+        val now = System.currentTimeMillis()
+        if (pkg == lastSocialBouncePkg && now - lastSocialBounceMs < SOCIAL_BOUNCE_COOLDOWN_MS) return
+        lastSocialBouncePkg = pkg
+        lastSocialBounceMs = now
+
+        val (strikes, shouldLock) = strikeTracker.recordAndShouldLock(pkg, now)
+        val appLabel = SystemSafety.getAppLabel(this, pkg)
+
+        if (shouldLock && prefs.lockBrowsersOnAdultSearch) {
+            strikeTracker.reset(pkg)
+            triggerLock(pkg, DetectionResult(MatchReason.ADULT_DOMAIN, "$appLabel repeated NSFW ($strikes hits)"))
+            return
+        }
+
+        // Push back out of the NSFW post / profile / warning gate immediately
+        performGlobalAction(GLOBAL_ACTION_BACK)
+
+        val logKey = "$pkg:${result.reason.name}"
+        val lastLog = recentBounceLogTimes[logKey] ?: 0L
+        if (now - lastLog > 10_000L) {
+            recentBounceLogTimes[logKey] = now
+            eventLogs.record(
+                EventType.ADULT,
+                "Blocked on $appLabel ($strikes/${SocialStrikeTracker.DEFAULT_LOCK_THRESHOLD})",
+                "${result.reason.label} (${result.label})"
+            )
+        }
+
+        val toastMsg = if (prefs.lockBrowsersOnAdultSearch) {
+            "Adult content blocked on $appLabel ($strikes/${SocialStrikeTracker.DEFAULT_LOCK_THRESHOLD} before 24h lock)"
+        } else {
+            "Adult content blocked on $appLabel"
+        }
+        mainHandler.post {
+            Toast.makeText(applicationContext, toastMsg, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun recycleCompat(node: AccessibilityNodeInfo?) {
@@ -201,7 +288,9 @@ class GuardAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val SCAN_INTERVAL_MS = 280L
+        private const val SOCIAL_BOUNCE_COOLDOWN_MS = 1200L
         private const val MAX_NODES = 70
+        private const val MAX_SOCIAL_NODES = 95
         private const val MAX_DEPTH = 10
 
         private val URL_BAR_HINTS = listOf(

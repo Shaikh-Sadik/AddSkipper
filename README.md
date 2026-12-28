@@ -11,9 +11,10 @@ Native Android app (Kotlin + Material 3, no root required) combining:
    - Supports custom blocked and allowed domains.
 
 2. **Adult Content Detector & 24-Hour App Lock (`GuardAccessibilityService`)**
-   - Scans browser address bars and search inputs **100% locally on-device** (nothing leaves your phone).
-   - Uses word-boundary matching and obfuscation normalization to minimize false positives.
-   - Locks the offending browser or app for **24 hours** using a full-screen countdown screen.
+   - Scans browser address bars, search inputs, and social apps (**Reddit, X, Instagram, Threads, Bluesky, Mastodon, Tumblr, Pinterest, Quora, Discord, Telegram, Snapchat**) **100% locally on-device** (nothing leaves your phone).
+   - Uses word-boundary matching, obfuscation normalization, and a **Social App Guard** that detects adult subreddits (`r/nsfw`, `r/gonewild`, etc., while allowlisting SFW photography subs like `r/EarthPorn` and `r/FoodPorn`), 18+ / *Potentially sensitive content* warning gates, NSFW badges, and embedded adult links (`onlyfans.com`, etc.).
+   - Bounces you immediately out of NSFW posts/profiles in social apps (`Back`), and locks the app for **24 hours** on an explicit adult search or **3 NSFW hits in 10 minutes**.
+   - *(Tip: turn off 18+ / Sensitive Media toggles inside Reddit & X settings so warning gates always appear for interception.)*
    - Clock-tamper guard compares both wall clock and monotonic uptime within the same boot session so skipping the phone clock forward does not unlock apps early.
    - Never locks critical system apps (Settings, Phone, Emergency, Home launcher, Keyboards, FocusGuard itself).
    - Optional **Device Admin** uninstall protection in Settings.

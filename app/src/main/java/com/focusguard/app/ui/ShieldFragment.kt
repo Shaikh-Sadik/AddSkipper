@@ -157,7 +157,8 @@ class ShieldFragment : Fragment(), RefreshableFragment {
         }
 
         binding.tvAdListMeta.text = "${app.blocklist.adDomainCount} ad & tracker domains loaded"
-        binding.tvAdultListMeta.text = "${app.blocklist.adultDomainCount} adult domains + SafeSearch + 24h lock"
+        val socialLabel = if (app.prefs.socialGuardEnabled) " + Reddit/X guard" else ""
+        binding.tvAdultListMeta.text = "${app.blocklist.adultDomainCount} adult domains + SafeSearch$socialLabel + 24h lock"
 
         val privateDnsOn = SystemSafety.isPrivateDnsActive(ctx)
         binding.bannerPrivateDns.visibility = if (privateDnsOn) View.VISIBLE else View.GONE

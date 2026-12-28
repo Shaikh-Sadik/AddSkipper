@@ -2,9 +2,12 @@ package com.focusguard.app.guard
 
 import com.focusguard.app.dns.BlocklistStore
 
-enum class MatchReason(val label: String) {
-    ADULT_DOMAIN("Adult site blocked"),
-    ADULT_SEARCH("Adult search detected")
+enum class MatchReason(val label: String, val isSoftSocialBounce: Boolean = false) {
+    ADULT_DOMAIN("Adult site blocked", false),
+    ADULT_SEARCH("Adult search detected", false),
+    SOCIAL_NSFW_GATE("NSFW content blocked", true),
+    SOCIAL_ADULT_COMMUNITY("Adult community blocked", true),
+    SOCIAL_ADULT_LINK("Adult link blocked", true)
 }
 
 data class DetectionResult(
@@ -65,6 +68,123 @@ object ContentDetector {
     private val RECOVERY_EXACT_CONTAINS = listOf(
         "porn addiction", "porn recovery", "porn blocker", "adult content blocker", "anti porn app"
     )
+
+    private val SOCIAL_GATE_PHRASES = listOf(
+        "this profile may include potentially sensitive content",
+        "potentially sensitive content",
+        "the following media includes potentially sensitive content",
+        "media includes potentially sensitive content",
+        "this post may contain adult",
+        "this post contains adult",
+        "this community contains mature",
+        "contains mature content",
+        "mature content",
+        "nsfw community",
+        "nsfw content",
+        "nsfw subreddit",
+        "this channel is age restricted",
+        "age restricted channel",
+        "age restricted community",
+        "you must be 18+",
+        "must be 18 or older",
+        "adult content warning",
+        "explicit content warning",
+        "sensitive media",
+        "this group cant be displayed because it was used to spread pornographic",
+        "cant be displayed because it was used to spread pornographic"
+    )
+
+    private val SOCIAL_BADGE_EXACT = setOf(
+        "nsfw", "18+", "r18", "xxx", "nsfw 18+", "18+ nsfw", "over 18", "mature 18+"
+    )
+
+    private val SUBREDDIT_REGEX = Regex("\\br/([a-z0-9_]{2,32})\\b", RegexOption.IGNORE_CASE)
+
+    // Famous Reddit SFW photography/hobby "*porn" subreddits — never bounce users from these
+    private val SFW_SUBREDDIT_ALLOWLIST = setOf(
+        "earthporn", "foodporn", "mapporn", "map_porn", "spaceporn", "cityporn",
+        "roomporn", "historyporn", "designporn", "architectureporn", "carporn",
+        "powerwashingporn", "abandonedporn", "skyporn", "waterporn", "botanicalporn",
+        "machineporn", "bookporn", "exposureporn", "animalporn", "humanporn",
+        "militaryporn", "infrastructureporn", "bridgeporn", "winterporn",
+        "autumnporn", "desertporn", "cloudporn", "streetporn", "artporn",
+        "cableporn", "penmanshipporn", "toolporn", "movieporn", "engineeringporn"
+    )
+
+    private val ADULT_SUBREDDIT_KEYWORDS = listOf(
+        "nsfw", "porn", "gonewild", "hentai", "rule34", "onlyfans", "fansly",
+        "nude", "nudes", "boobs", "boob", "tits", "titty", "pussy", "dick",
+        "cock", "milf", "fetish", "bdsm", "ecchi", "lewd", "slut", "bhabhi",
+        "desisex", "desigirl", "incest", "cuck", "fap", "jerkoff", "cum",
+        "orgasm", "erotic", "hotwife", "xxx", "sexting", "blowjob", "handjob",
+        "creampie", "deepthroat", "gangbang", "asshole", "pawg", "thicc",
+        "gwcouples", "gwnsfw", "realgirls", "dirtyr4r", "r4rnsfw", "hookup",
+        "camslut", "camgirl", "pornhub", "xvideos", "xnxx"
+    )
+
+    /**
+     * Checks visible text / contentDescription inside social apps (Reddit, X, Discord, Telegram, etc.).
+     * Returns soft-bounce results so accidental feed encounters exit immediately instead of hard-locking
+     * on the first occurrence.
+     */
+    fun inspectSocialContent(rawText: String, isDomainBlocked: (String) -> Boolean): DetectionResult? {
+        val trimmed = rawText.trim()
+        if (trimmed.length < 3) return null
+
+        val lower = trimmed.lowercase().replace('\u2019', '\'')
+
+        // 1. Exact compact NSFW / 18+ badge labels (text or contentDescription)
+        val compact = lower.replace(Regex("[•·|,/()\\[\\]]+"), " ").replace(Regex("\\s+"), " ").trim()
+        if (compact in SOCIAL_BADGE_EXACT) {
+            return DetectionResult(MatchReason.SOCIAL_NSFW_GATE, "NSFW badge detected")
+        }
+
+        // 2. High-confidence platform warning gates (Reddit / X / Discord / Telegram)
+        val normalized = normalizeText(lower).replace("can t", "cant")
+        for (phrase in SOCIAL_GATE_PHRASES) {
+            if (normalized.contains(phrase)) {
+                return DetectionResult(MatchReason.SOCIAL_NSFW_GATE, "18+ / sensitive gate")
+            }
+        }
+
+        // 3. Reddit r/<subreddit> names (skipping benign photography *porn allowlist)
+        if (containsAdultSubreddit(trimmed)) {
+            return DetectionResult(MatchReason.SOCIAL_ADULT_COMMUNITY, "Adult community")
+        }
+
+        // 4. Embedded adult links in bios, posts, or comments (e.g. onlyfans.com/...)
+        for (match in URL_HOST_REGEX.findAll(trimmed)) {
+            val host = BlocklistStore.normalizeDomain(match.groupValues[1]) ?: continue
+            if (isDomainBlocked(host)) {
+                return DetectionResult(MatchReason.SOCIAL_ADULT_LINK, maskDomain(host))
+            }
+        }
+
+        return null
+    }
+
+    /**
+     * Checks typed search queries inside social apps (catches adult terms, adult domains,
+     * and explicit adult subreddits like r/gonewild).
+     */
+    fun inspectSocialSearch(rawText: String, isDomainBlocked: (String) -> Boolean): DetectionResult? {
+        inspectAddressOrQuery(rawText, isDomainBlocked)?.let { return it }
+        if (containsAdultSubreddit(rawText)) {
+            return DetectionResult(MatchReason.ADULT_SEARCH, "Blocked adult community search")
+        }
+        return null
+    }
+
+    fun containsAdultSubreddit(rawText: String): Boolean {
+        for (match in SUBREDDIT_REGEX.findAll(rawText)) {
+            val sub = match.groupValues[1].lowercase()
+            if (sub in SFW_SUBREDDIT_ALLOWLIST) continue
+            if (ADULT_SUBREDDIT_KEYWORDS.any { sub == it || sub.contains(it) }) {
+                return true
+            }
+        }
+        return false
+    }
 
     /**
      * Checks a browser address-bar value (may be a URL or a raw search phrase).
