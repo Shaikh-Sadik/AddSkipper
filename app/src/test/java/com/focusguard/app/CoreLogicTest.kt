@@ -194,6 +194,10 @@ object CoreLogicTest {
         val full = resp + answer
         val extracted = DnsPacketCodec.extractFirstIpv4Answer(full)
         check("Extract A record IPv4 works", extracted != null && DnsPacketCodec.formatIp(extracted) == "216.239.38.120")
+
+        // Verify default TX IDs are randomized across queries
+        val ids = (1..8).map { DnsPacketCodec.u16(DnsPacketCodec.buildSimpleAQuery("forcesafesearch.google.com"), 0) }.toSet()
+        check("SafeSearch TX IDs randomized", ids.size > 1, "got unique=${ids.size}")
     }
 
     private fun testBlocklistParsingAndMatching() {

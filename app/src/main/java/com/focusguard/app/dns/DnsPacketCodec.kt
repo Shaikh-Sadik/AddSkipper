@@ -2,6 +2,7 @@ package com.focusguard.app.dns
 
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
+import java.security.SecureRandom
 
 /**
  * Pure Kotlin IPv4 / IPv6 + UDP/53 + DNS query parser and response builder.
@@ -321,10 +322,13 @@ object DnsPacketCodec {
         return null
     }
 
+    private val random = SecureRandom()
+
     /**
      * Builds a minimal standard A query for resolving SafeSearch CNAME/VIP hosts dynamically.
+     * Uses a random 16-bit TX ID by default to avoid predictable IDs.
      */
-    fun buildSimpleAQuery(domain: String, txId: Int = 0x4647): ByteArray {
+    fun buildSimpleAQuery(domain: String, txId: Int = random.nextInt(0xFFFF) + 1): ByteArray {
         val out = ByteArrayOutputStream(64)
         writeU16(out, txId)
         writeU16(out, 0x0100) // Standard query, RD=1
