@@ -194,10 +194,15 @@ object CoreLogicTest {
         val full = resp + answer
         val extracted = DnsPacketCodec.extractFirstIpv4Answer(full)
         check("Extract A record IPv4 works", extracted != null && DnsPacketCodec.formatIp(extracted) == "216.239.38.120")
+
+        // Verify default TX IDs are randomized across queries
+        val ids = (1..8).map { DnsPacketCodec.u16(DnsPacketCodec.buildSimpleAQuery("forcesafesearch.google.com"), 0) }.toSet()
+        check("SafeSearch TX IDs randomized", ids.size > 1, "got unique=${ids.size}")
     }
 
     private fun testBlocklistParsingAndMatching() {
         check("Parse hosts line 0.0.0.0", BlocklistStore.parseHostsLine("0.0.0.0 Ads.DoubleClick.Net # comment") == "ads.doubleclick.net")
+        check("Domain starting with 0.0.0.0 not dropped", BlocklistStore.parseHostsLine("0.0.0.0.example.com") == "0.0.0.0.example.com")
         check("Parse adblock rule", BlocklistStore.parseHostsLine("||popads.net^") == "popads.net")
         check("Normalize strips scheme/path/port", BlocklistStore.normalizeDomain("https://Sub.Example.COM:8443/a?b=1") == "sub.example.com")
         check("Reject invalid domain", BlocklistStore.normalizeDomain("not a domain") == null)

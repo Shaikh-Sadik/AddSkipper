@@ -12,6 +12,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.text.InputFilter
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -43,6 +44,7 @@ class AlarmDismissActivity : AppCompatActivity() {
     private var dismissed = false
     private var preferOffline = true
     private var typingFallbackVisible = false
+    private var consecutiveHardErrors = 0
 
     private lateinit var paragraph: String
     private lateinit var targetTokens: List<String>
@@ -83,18 +85,37 @@ class AlarmDismissActivity : AppCompatActivity() {
             }
         })
 
-        // Disable copy/paste on typing fallback so user must actually type it
-        binding.etFallbackType.customSelectionActionModeCallback = object : ActionMode.Callback {
+        // Disable copy/paste menus AND keyboard-clipboard bulk paste on typing fallback
+        val blockSelectionCallback = object : ActionMode.Callback {
             override fun onCreateActionMode(mode: ActionMode?, menu: Menu?) = false
             override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?) = false
             override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?) = false
             override fun onDestroyActionMode(mode: ActionMode?) {}
         }
+        binding.etFallbackType.customSelectionActionModeCallback = blockSelectionCallback
+        binding.etFallbackType.customInsertionActionModeCallback = blockSelectionCallback
+        binding.etFallbackType.filters = arrayOf(
+            InputFilter { _, start, end, _, dstart, dend ->
+                val added = end - start
+                val replaced = dend - dstart
+                if (added > 3 && (added - replaced > 3 || added > 12)) {
+                    binding.tvFallbackError.visibility = View.VISIBLE
+                    binding.tvFallbackError.text = "Paste is disabled — type the paragraph yourself."
+                    ""
+                } else {
+                    null
+                }
+            }
+        )
 
         binding.btnMicToggle.setOnClickListener {
             if (listening) {
                 stopListening(restoreVolume = true)
             } else {
+                consecutiveHardErrors = 0
+                typingFallbackVisible = false
+                binding.layoutFallback.visibility = View.GONE
+                binding.btnToggleFallback.text = "No mic? Type instead"
                 startListening()
             }
         }
@@ -105,6 +126,8 @@ class AlarmDismissActivity : AppCompatActivity() {
                 targetTokens = SpeechMatcher.tokenize(paragraph)
                 wordRanges = computeWordRanges(paragraph)
                 matchedIndices = emptySet()
+                binding.etFallbackType.setText("")
+                binding.tvFallbackError.visibility = View.GONE
                 renderParagraphProgress()
                 updateProgressUi(0)
             } else {
@@ -119,6 +142,7 @@ class AlarmDismissActivity : AppCompatActivity() {
                 stopListening(restoreVolume = true)
                 binding.btnToggleFallback.text = "Use voice instead"
             } else {
+                consecutiveHardErrors = 0
                 binding.btnToggleFallback.text = "No mic? Type instead"
                 startListening()
             }
@@ -143,6 +167,7 @@ class AlarmDismissActivity : AppCompatActivity() {
             typingFallbackVisible = true
             binding.layoutFallback.visibility = View.VISIBLE
             binding.btnMicToggle.isEnabled = false
+            binding.btnToggleFallback.isEnabled = false
             binding.btnToggleFallback.text = "Voice unavailable"
             binding.tvStatusHint.text = if (!hasMic) {
                 "Microphone permission not granted. Type the paragraph to dismiss."
@@ -224,10 +249,13 @@ class AlarmDismissActivity : AppCompatActivity() {
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
+            consecutiveHardErrors = 0
             binding.tvStatusHint.text = "Go ahead — read the paragraph out loud"
         }
 
-        override fun onBeginningOfSpeech() {}
+        override fun onBeginningOfSpeech() {
+            consecutiveHardErrors = 0
+        }
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
 
@@ -247,6 +275,32 @@ class AlarmDismissActivity : AppCompatActivity() {
                 preferOffline = false
             }
 
+            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                openFallbackOnSpeechFailure(
+                    "Microphone permission missing. Alarm volume restored — type the paragraph to dismiss.",
+                    disableMic = true
+                )
+                return
+            }
+
+            val isHardError = error == SpeechRecognizer.ERROR_AUDIO ||
+                error == SpeechRecognizer.ERROR_NETWORK ||
+                error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                error == SpeechRecognizer.ERROR_SERVER ||
+                error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS ||
+                error == ERROR_SERVER_DISCONNECTED
+
+            if (isHardError) {
+                consecutiveHardErrors++
+                if (consecutiveHardErrors >= MAX_CONSECUTIVE_HARD_ERRORS) {
+                    openFallbackOnSpeechFailure(
+                        "Voice recognition failed repeatedly. Alarm volume restored — type the paragraph or retry voice.",
+                        disableMic = false
+                    )
+                    return
+                }
+            }
+
             val delayMs = if (error == SpeechRecognizer.ERROR_NO_MATCH ||
                 error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
             ) {
@@ -261,6 +315,7 @@ class AlarmDismissActivity : AppCompatActivity() {
 
         override fun onResults(results: Bundle?) {
             listening = false
+            consecutiveHardErrors = 0
             processBundle(results)
             if (!dismissed && !typingFallbackVisible) {
                 handler.removeCallbacks(restartListenerTask)
@@ -373,10 +428,30 @@ class AlarmDismissActivity : AppCompatActivity() {
         return ranges
     }
 
+    private fun openFallbackOnSpeechFailure(message: String, disableMic: Boolean) {
+        stopListening(restoreVolume = true)
+        typingFallbackVisible = true
+        binding.layoutFallback.visibility = View.VISIBLE
+        if (disableMic) {
+            binding.btnMicToggle.isEnabled = false
+            binding.btnToggleFallback.isEnabled = false
+            binding.btnToggleFallback.text = "Voice unavailable"
+        } else {
+            binding.btnToggleFallback.text = "Retry voice instead"
+        }
+        binding.tvStatusHint.text = message
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(restartListenerTask)
         runCatching { speechRecognizer?.destroy() }
         speechRecognizer = null
         super.onDestroy()
+    }
+
+    companion object {
+        private const val MAX_CONSECUTIVE_HARD_ERRORS = 4
+        // SpeechRecognizer.ERROR_SERVER_DISCONNECTED (API 31+)
+        private const val ERROR_SERVER_DISCONNECTED = 11
     }
 }

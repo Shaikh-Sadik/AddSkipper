@@ -48,6 +48,7 @@ class AdBlockVpnService : VpnService() {
         ThreadPoolExecutor.DiscardPolicy()
     )
     private val tunWriteLock = Any()
+    private val lifecycleLock = Any()
     private val recentLogTimes = ConcurrentHashMap<String, Long>()
     private val safeSearchIpCache = ConcurrentHashMap<String, CachedIp>()
     private var lastNotifUpdateMs = 0L
@@ -131,9 +132,11 @@ class AdBlockVpnService : VpnService() {
             return
         }
 
-        vpnInterface = pfd
-        running.set(true)
-        isRunning = true
+        synchronized(lifecycleLock) {
+            vpnInterface = pfd
+            running.set(true)
+            isRunning = true
+        }
         sendStatusBroadcast()
 
         readerThread = Thread({ readLoop(pfd) }, "fg-dns-reader").apply {
@@ -161,8 +164,7 @@ class AdBlockVpnService : VpnService() {
                 Log.w(TAG, "VPN read loop stopped: ${e.message}")
             }
         } finally {
-            runCatching { input.close() }
-            runCatching { output.close() }
+            // Do not close input/output streams directly — stopVpn() owns closing pfd once.
             if (running.get()) {
                 stopVpn()
             }
@@ -237,29 +239,28 @@ class AdBlockVpnService : VpnService() {
 
     private fun forwardUpstream(query: DnsPacketCodec.ParsedDnsPacket, output: FileOutputStream) {
         val resp = queryUpstreamBytes(query.dnsPayload, activePreset()) ?: return
-        if (resp.size >= 12) {
-            // Ensure response TX ID matches original query
+        if (resp.size >= 12 &&
+            resp[0] == query.dnsPayload[0] &&
+            resp[1] == query.dnsPayload[1]
+        ) {
             val wrapped = DnsPacketCodec.wrapUdpResponse(query, resp)
             writePacket(output, wrapped)
         }
     }
 
-    private fun activePreset(): DnsPreset {
-        val selected = prefs.dnsPreset
-        // Keep adult protection strong if Adult Block is enabled
-        return if (prefs.adultBlockEnabled && !selected.blocksAdultUpstream) {
-            DnsPreset.CLOUDFLARE_FAMILY
-        } else {
-            selected
-        }
-    }
+    private fun activePreset(): DnsPreset = prefs.effectiveDnsPreset()
 
     private fun queryUpstreamBytes(payload: ByteArray, preset: DnsPreset): ByteArray? {
+        if (payload.size < 2) return null
         val servers = listOf(preset.primary, preset.secondary)
         for (ip in servers) {
             if (!running.get()) return null
             val resp = sendProtectedUdp(payload, ip)
-            if (resp != null) return resp
+            if (resp != null && resp.size >= 12 &&
+                resp[0] == payload[0] && resp[1] == payload[1]
+            ) {
+                return resp
+            }
         }
         return null
     }
@@ -304,11 +305,14 @@ class AdBlockVpnService : VpnService() {
             if (recentLogTimes.size > 300) {
                 recentLogTimes.entries.removeIf { now - it.value > 60_000L }
             }
-            eventLogs.record(type, title, detail)
+            workerPool.execute {
+                eventLogs.record(type, title, detail)
+            }
         }
     }
 
     private fun maybeUpdateNotification() {
+        if (!running.get()) return
         val now = System.currentTimeMillis()
         if (now - lastNotifUpdateMs > 2500L) {
             lastNotifUpdateMs = now
@@ -317,6 +321,7 @@ class AdBlockVpnService : VpnService() {
     }
 
     private fun updateNotification() {
+        if (!running.get()) return
         val nm = getSystemService(android.app.NotificationManager::class.java) ?: return
         nm.notify(NOTIF_ID, buildNotification())
     }
@@ -339,14 +344,23 @@ class AdBlockVpnService : VpnService() {
         )
         .build()
 
+    private fun closeVpnInterfaceOnce() {
+        synchronized(lifecycleLock) {
+            runCatching { vpnInterface?.close() }
+            vpnInterface = null
+        }
+    }
+
     private fun stopVpn() {
-        if (!running.getAndSet(false) && vpnInterface == null) {
+        val wasRunning = running.getAndSet(false)
+        val hasFd = synchronized(lifecycleLock) { vpnInterface != null }
+        if (!wasRunning && !hasFd) {
             stopSelf()
             return
         }
         isRunning = false
-        runCatching { vpnInterface?.close() }
-        vpnInterface = null
+        prefs.flushCounters()
+        closeVpnInterfaceOnce()
         readerThread?.interrupt()
         readerThread = null
         sendStatusBroadcast()
@@ -367,8 +381,8 @@ class AdBlockVpnService : VpnService() {
     override fun onDestroy() {
         running.set(false)
         isRunning = false
-        runCatching { vpnInterface?.close() }
-        vpnInterface = null
+        prefs.flushCounters()
+        closeVpnInterfaceOnce()
         workerPool.shutdownNow()
         sendStatusBroadcast()
         super.onDestroy()

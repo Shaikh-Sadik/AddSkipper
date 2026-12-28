@@ -20,7 +20,7 @@ import com.focusguard.app.databinding.FragmentShieldBinding
 import com.focusguard.app.databinding.ItemHealthRowBinding
 import com.focusguard.app.dns.AdBlockVpnService
 
-class ShieldFragment : Fragment() {
+class ShieldFragment : Fragment(), RefreshableFragment {
 
     private var _binding: FragmentShieldBinding? = null
     private val binding get() = _binding!!
@@ -107,10 +107,30 @@ class ShieldFragment : Fragment() {
         }
     }
 
+    override fun refreshUiState() {
+        if (_binding != null && isAdded) refreshUi()
+    }
+
     private fun refreshUi() {
         val ctx = requireContext()
         val app = requireActivity().application as FocusGuardApp
         val running = AdBlockVpnService.isRunning
+
+        binding.swAdBlock.setOnCheckedChangeListener(null)
+        binding.swAdultBlock.setOnCheckedChangeListener(null)
+        binding.swAdBlock.isChecked = app.prefs.adBlockEnabled
+        binding.swAdultBlock.isChecked = app.prefs.adultBlockEnabled
+        val act = requireActivity() as MainActivity
+        binding.swAdBlock.setOnCheckedChangeListener { _, checked ->
+            app.prefs.adBlockEnabled = checked
+            act.notifyVpnRefresh()
+            refreshUi()
+        }
+        binding.swAdultBlock.setOnCheckedChangeListener { _, checked ->
+            app.prefs.adultBlockEnabled = checked
+            act.notifyVpnRefresh()
+            refreshUi()
+        }
 
         if (running) {
             binding.shieldRing.setBackgroundResource(R.drawable.bg_ring_on)
@@ -119,7 +139,7 @@ class ShieldFragment : Fragment() {
             binding.tvStatusPill.setBackgroundResource(R.drawable.bg_pill_emerald)
             binding.tvStatusPill.setTextColor(ContextCompat.getColor(ctx, R.color.accent_emerald))
             binding.tvHeroState.text = "DNS Shield is active"
-            binding.tvHeroDetail.text = "Filtering DNS locally via ${app.prefs.dnsPreset.label}"
+            binding.tvHeroDetail.text = "Filtering DNS locally via ${app.prefs.effectiveDnsPreset().label}"
             binding.btnToggleVpn.text = "Pause DNS Shield"
             binding.btnToggleVpn.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.bg_elevated))
             binding.btnToggleVpn.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))

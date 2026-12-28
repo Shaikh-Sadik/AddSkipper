@@ -2,6 +2,7 @@ package com.focusguard.app.guard
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.focusguard.app.FocusGuardApp
@@ -53,13 +54,26 @@ class GuardAccessibilityService : AccessibilityService() {
         if (!prefs.adultBlockEnabled || !prefs.lockBrowsersOnAdultSearch) return
         if (SystemSafety.isPaymentOrMessagingApp(pkg)) return
 
-        // Direct text-change events catch typed search queries immediately
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
-            val isPassword = event.isPassword
-            if (!isPassword) {
+        val isBrowser = SystemSafety.isBrowser(pkg)
+
+        // Direct text-change events catch typed search queries immediately.
+        // In non-browser apps, restrict to search-bar view IDs so Notes/Docs/comments aren't locked.
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && !event.isPassword) {
+            val shouldInspectText = if (isBrowser) {
+                true
+            } else {
+                val src = event.source
+                try {
+                    val srcId = src?.viewIdResourceName?.lowercase().orEmpty()
+                    SEARCH_BAR_HINTS.any { srcId.contains(it) }
+                } finally {
+                    recycleCompat(src)
+                }
+            }
+            if (shouldInspectText) {
                 val joined = event.text.joinToString(" ")
                 if (joined.length >= 3) {
-                    val result = if (SystemSafety.isBrowser(pkg)) {
+                    val result = if (isBrowser) {
                         ContentDetector.inspectAddressOrQuery(joined) { blocklist.isAdultDomain(it) }
                     } else {
                         ContentDetector.inspectSearchText(joined)
@@ -78,13 +92,17 @@ class GuardAccessibilityService : AccessibilityService() {
         lastScanTimeMs = now
 
         val root = rootInActiveWindow ?: return
-        val rootPkg = root.packageName?.toString() ?: pkg
-        if (SystemSafety.isCriticalSystemOrSelf(this, rootPkg)) return
-        if (SystemSafety.isPaymentOrMessagingApp(rootPkg)) return
+        try {
+            val rootPkg = root.packageName?.toString() ?: pkg
+            if (SystemSafety.isCriticalSystemOrSelf(this, rootPkg)) return
+            if (SystemSafety.isPaymentOrMessagingApp(rootPkg)) return
 
-        val detection = scanWindow(root, SystemSafety.isBrowser(rootPkg))
-        if (detection != null) {
-            triggerLock(rootPkg, detection)
+            val detection = scanWindow(root, SystemSafety.isBrowser(rootPkg))
+            if (detection != null) {
+                triggerLock(rootPkg, detection)
+            }
+        } finally {
+            recycleCompat(root)
         }
     }
 
@@ -93,34 +111,56 @@ class GuardAccessibilityService : AccessibilityService() {
         queue.add(root to 0)
         var visited = 0
 
-        while (queue.isNotEmpty() && visited < MAX_NODES) {
-            val (node, depth) = queue.removeFirst()
-            visited++
-            if (depth > MAX_DEPTH || node.isPassword) continue
+        try {
+            while (queue.isNotEmpty() && visited < MAX_NODES) {
+                val (node, depth) = queue.removeFirst()
+                val isRoot = node === root
+                try {
+                    visited++
+                    if (depth > MAX_DEPTH || node.isPassword) continue
 
-            val viewId = node.viewIdResourceName?.lowercase().orEmpty()
-            val text = node.text?.toString().orEmpty()
+                    val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+                    val text = node.text?.toString().orEmpty()
 
-            if (text.length >= 3 && text.length <= 600) {
-                val isUrlBar = URL_BAR_HINTS.any { viewId.contains(it) }
-                val isSearchField = node.isEditable || SEARCH_BAR_HINTS.any { viewId.contains(it) }
+                    if (text.length in 3..600) {
+                        val isUrlBar = URL_BAR_HINTS.any { viewId.contains(it) }
+                        val isSearchBarId = SEARCH_BAR_HINTS.any { viewId.contains(it) }
+                        val isSearchField = if (isBrowser) node.isEditable || isSearchBarId else isSearchBarId
 
-                val hit = when {
-                    isBrowser && isUrlBar -> ContentDetector.inspectAddressOrQuery(text) { blocklist.isAdultDomain(it) }
-                    isBrowser && isSearchField -> ContentDetector.inspectAddressOrQuery(text) { blocklist.isAdultDomain(it) }
-                    !isBrowser && isSearchField -> ContentDetector.inspectSearchText(text)
-                    else -> null
+                        val hit = when {
+                            isBrowser && (isUrlBar || isSearchField) ->
+                                ContentDetector.inspectAddressOrQuery(text) { blocklist.isAdultDomain(it) }
+                            !isBrowser && isSearchField ->
+                                ContentDetector.inspectSearchText(text)
+                            else -> null
+                        }
+                        if (hit != null) return hit
+                    }
+
+                    val childCount = node.childCount
+                    for (i in 0 until childCount) {
+                        val child = node.getChild(i) ?: continue
+                        queue.add(child to (depth + 1))
+                    }
+                } finally {
+                    if (!isRoot) recycleCompat(node)
                 }
-                if (hit != null) return hit
             }
-
-            val childCount = node.childCount
-            for (i in 0 until childCount) {
-                val child = node.getChild(i) ?: continue
-                queue.add(child to (depth + 1))
+        } finally {
+            // Recycle any child nodes still queued when returning early on a match or cap
+            while (queue.isNotEmpty()) {
+                val (remaining, _) = queue.removeFirst()
+                if (remaining !== root) recycleCompat(remaining)
             }
         }
         return null
+    }
+
+    private fun recycleCompat(node: AccessibilityNodeInfo?) {
+        if (node != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            @Suppress("DEPRECATION")
+            node.recycle()
+        }
     }
 
     private fun triggerLock(pkg: String, result: DetectionResult) {
@@ -134,13 +174,13 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     private fun showLockOverlay(entry: AppLockEntry) {
+        // Always push the locked app out of view right away, even during overlay launch debounce
+        performGlobalAction(GLOBAL_ACTION_HOME)
+
         val now = System.currentTimeMillis()
-        if (entry.packageName == lastLockedPkg && now - lastLockOverlayMs < 1200L) return
+        if (entry.packageName == lastLockedPkg && now - lastLockOverlayMs < 600L) return
         lastLockedPkg = entry.packageName
         lastLockOverlayMs = now
-
-        // First push the offending app out of view
-        performGlobalAction(GLOBAL_ACTION_HOME)
 
         val intent = Intent(this, LockOverlayActivity::class.java).apply {
             addFlags(

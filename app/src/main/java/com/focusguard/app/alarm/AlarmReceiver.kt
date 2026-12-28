@@ -34,7 +34,7 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra(AlarmScheduler.EXTRA_DIFFICULTY, diffId)
             putExtra(AlarmScheduler.EXTRA_ACCURACY, accuracy)
         }
-        ContextCompat.startForegroundService(context, svcIntent)
+        runCatching { ContextCompat.startForegroundService(context, svcIntent) }
     }
 
     companion object {
