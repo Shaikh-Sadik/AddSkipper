@@ -1,12 +1,16 @@
 package com.focusguard.app.ui
 
+import android.app.AlarmManager
+import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.focusguard.app.FocusGuardApp
 import com.focusguard.app.R
 import com.focusguard.app.alarm.AlarmItem
 import com.focusguard.app.alarm.AlarmScheduler
@@ -16,7 +20,10 @@ import com.focusguard.app.core.SystemSafety
 import com.focusguard.app.databinding.DialogAlarmEditBinding
 import com.focusguard.app.databinding.FragmentAlarmsBinding
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 class AlarmsFragment : Fragment(), RefreshableFragment {
 
@@ -24,6 +31,8 @@ class AlarmsFragment : Fragment(), RefreshableFragment {
     private val binding get() = _binding!!
     private lateinit var store: AlarmStore
     private lateinit var adapter: AlarmAdapter
+    private var detectedClockAlarmMs: Long? = null
+    private var detectedClockLabel: String = "Clock Alarm"
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentAlarmsBinding.inflate(inflater, container, false)
@@ -66,6 +75,41 @@ class AlarmsFragment : Fragment(), RefreshableFragment {
         binding.btnGrantMic.setOnClickListener {
             (requireActivity() as MainActivity).requestMicPermission()
         }
+
+        val app = requireActivity().application as FocusGuardApp
+        binding.swInterceptClock.isChecked = app.prefs.interceptClockAlarms
+        binding.swInterceptClock.setOnCheckedChangeListener { _, checked ->
+            app.prefs.interceptClockAlarms = checked
+            refreshClockSyncCard()
+        }
+
+        binding.btnClockAccess.setOnClickListener {
+            SystemSafety.openNotificationListenerSettings(requireContext())
+        }
+
+        binding.btnImportClockAlarm.setOnClickListener {
+            val triggerMs = detectedClockAlarmMs ?: return@setOnClickListener
+            val cal = Calendar.getInstance().apply { timeInMillis = triggerMs }
+            val imported = store.save(
+                AlarmItem(
+                    id = 0,
+                    hour = cal.get(Calendar.HOUR_OF_DAY),
+                    minute = cal.get(Calendar.MINUTE),
+                    label = detectedClockLabel,
+                    enabled = true,
+                    repeatDaysMask = 0,
+                    difficulty = ParagraphDifficulty.MEDIUM,
+                    requiredAccuracyPct = 85
+                )
+            )
+            AlarmScheduler.schedule(requireContext(), imported)
+            Toast.makeText(
+                requireContext(),
+                "Imported ${imported.formattedTime12().first} ${imported.formattedTime12().second} alarm",
+                Toast.LENGTH_SHORT
+            ).show()
+            refreshList()
+        }
     }
 
     override fun onResume() {
@@ -77,7 +121,57 @@ class AlarmsFragment : Fragment(), RefreshableFragment {
         if (_binding == null || !isAdded) return
         val hasMic = SystemSafety.isMicGranted(requireContext())
         binding.bannerAlarmWarning.visibility = if (hasMic) View.GONE else View.VISIBLE
+        refreshClockSyncCard()
         refreshList()
+    }
+
+    private fun refreshClockSyncCard() {
+        val ctx = requireContext()
+        val app = requireActivity().application as FocusGuardApp
+        binding.swInterceptClock.setOnCheckedChangeListener(null)
+        binding.swInterceptClock.isChecked = app.prefs.interceptClockAlarms
+        binding.swInterceptClock.setOnCheckedChangeListener { _, checked ->
+            app.prefs.interceptClockAlarms = checked
+            refreshClockSyncCard()
+        }
+
+        val listenerReady = SystemSafety.isNotificationListenerEnabled(ctx)
+        if (listenerReady) {
+            binding.btnClockAccess.text = if (app.prefs.interceptClockAlarms) {
+                "Auto-intercept active"
+            } else {
+                "Auto-intercept paused"
+            }
+            binding.btnClockAccess.setTextColor(
+                ContextCompat.getColor(
+                    ctx,
+                    if (app.prefs.interceptClockAlarms) R.color.accent_emerald else R.color.text_muted
+                )
+            )
+        } else {
+            binding.btnClockAccess.text = "Enable Notification Access"
+            binding.btnClockAccess.setTextColor(ContextCompat.getColor(ctx, R.color.accent_amber))
+        }
+
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        val next = am?.nextAlarmClock
+        val creatorPkg = next?.showIntent?.creatorPackage
+        if (next != null && creatorPkg != ctx.packageName) {
+            detectedClockAlarmMs = next.triggerTime
+            val appName = if (!creatorPkg.isNullOrBlank()) SystemSafety.getAppLabel(ctx, creatorPkg) else "Clock"
+            detectedClockLabel = "$appName Alarm"
+            val fmt = SimpleDateFormat("EEE, h:mm a", Locale.getDefault())
+            binding.tvNextClockAlarm.text = "Next: ${fmt.format(Date(next.triggerTime))} • $appName"
+            binding.btnImportClockAlarm.visibility = View.VISIBLE
+        } else {
+            detectedClockAlarmMs = null
+            binding.tvNextClockAlarm.text = if (listenerReady) {
+                "No upcoming Clock app alarm scheduled"
+            } else {
+                "Allow Notification Access to catch alarms from Clock apps"
+            }
+            binding.btnImportClockAlarm.visibility = View.GONE
+        }
     }
 
     private fun refreshList() {

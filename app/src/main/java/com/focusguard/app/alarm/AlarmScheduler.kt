@@ -9,6 +9,7 @@ import com.focusguard.app.ui.MainActivity
 object AlarmScheduler {
 
     const val TEST_ALARM_ID = 99999
+    const val EXTERNAL_ALARM_ID = 99998
 
     fun schedule(context: Context, alarm: AlarmItem): Long? {
         if (!alarm.enabled) {

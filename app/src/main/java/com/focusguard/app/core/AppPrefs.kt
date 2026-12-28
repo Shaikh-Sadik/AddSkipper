@@ -45,6 +45,10 @@ class AppPrefs(context: Context) {
         get() = sp.getBoolean(KEY_SOCIAL_GUARD, true)
         set(value) = sp.edit().putBoolean(KEY_SOCIAL_GUARD, value).apply()
 
+    var interceptClockAlarms: Boolean
+        get() = sp.getBoolean(KEY_INTERCEPT_CLOCK_ALARMS, true)
+        set(value) = sp.edit().putBoolean(KEY_INTERCEPT_CLOCK_ALARMS, value).apply()
+
     var dnsPreset: DnsPreset
         get() = DnsPreset.fromId(sp.getString(KEY_DNS_PRESET, DnsPreset.CLOUDFLARE_FAMILY.id))
         set(value) = sp.edit().putString(KEY_DNS_PRESET, value.id).apply()
@@ -129,6 +133,7 @@ class AppPrefs(context: Context) {
         private const val KEY_SAFE_SEARCH = "safe_search_enabled"
         private const val KEY_LOCK_ON_ADULT = "lock_on_adult"
         private const val KEY_SOCIAL_GUARD = "social_guard_enabled"
+        private const val KEY_INTERCEPT_CLOCK_ALARMS = "intercept_clock_alarms"
         private const val KEY_DNS_PRESET = "dns_preset"
         private const val KEY_ADS_BLOCKED = "ads_blocked_count"
         private const val KEY_ADULT_BLOCKED = "adult_blocked_count"

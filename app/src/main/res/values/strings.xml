@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FocusGuard</string>
+    <string name="clock_listener_label">FocusGuard Clock Alarm Detector</string>
     <string name="accessibility_service_description">Checks browser address bars and search fields locally on your phone to block adult content and lock the offending app for 24 hours. Nothing leaves your device.</string>
     <string name="channel_shield_name">DNS Shield</string>
     <string name="channel_shield_desc">Persistent status for the local ad and adult domain filter</string>

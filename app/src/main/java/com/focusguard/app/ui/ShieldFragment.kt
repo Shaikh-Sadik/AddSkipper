@@ -211,6 +211,13 @@ class ShieldFragment : Fragment(), RefreshableFragment {
         )
 
         addHealthRow(
+            title = "Clock Alarm Detection",
+            desc = "Catches ringing alarms from Google/Samsung/system Clock",
+            ok = SystemSafety.isNotificationListenerEnabled(ctx),
+            onClick = { SystemSafety.openNotificationListenerSettings(ctx) }
+        )
+
+        addHealthRow(
             title = "Notifications",
             desc = "Shows VPN shield status and ringing alarm screen",
             ok = SystemSafety.isNotificationsGranted(ctx),

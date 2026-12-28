@@ -15,7 +15,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val accuracy = intent.getIntExtra(AlarmScheduler.EXTRA_ACCURACY, 85)
 
         // Update repeating/one-shot schedule immediately
-        if (alarmId > 0 && alarmId != AlarmScheduler.TEST_ALARM_ID) {
+        if (alarmId > 0 && alarmId != AlarmScheduler.TEST_ALARM_ID && alarmId != AlarmScheduler.EXTERNAL_ALARM_ID) {
             val store = AlarmStore(context)
             val saved = store.get(alarmId)
             if (saved != null) {

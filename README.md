@@ -25,6 +25,7 @@ Native Android app (Kotlin + Material 3, no root required) combining:
    - Shows a random English paragraph (Short, Medium, or Long) and tracks spoken words in real time with green highlighting using Android `SpeechRecognizer` (prefers offline English pack, falls back to online).
    - Softens alarm volume while listening so your voice is captured cleanly.
    - Includes a **Test 5s** button on the Alarms tab and an exact-typing fallback (paste disabled) if a device has no microphone or speech engine.
+   - **Phone Clock App Alarm Detection (`ClockAlarmListenerService` + `ExternalAlarmReceiver`):** reads the next scheduled Clock alarm via `AlarmManager.getNextAlarmClock()` (with one-tap **Import** on the Alarms tab) and automatically intercepts ringing alarms from Google Clock, Samsung Clock, OnePlus/OPPO/Realme, Vivo, Xiaomi/MIUI, Huawei/Honor, and AOSP Clock when Notification Access is enabled. If you dismiss/snooze the Clock app without reading the paragraph, FocusGuard takes over the alarm sound until you finish.
 
 > **Scope note:** YouTube-specific ad skipping and background playback are intentionally skipped in this version.
 

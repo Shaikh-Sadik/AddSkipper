@@ -1,6 +1,7 @@
 package com.focusguard.app
 
 import com.focusguard.app.alarm.AlarmItem
+import com.focusguard.app.alarm.ExternalAlarmDetector
 import com.focusguard.app.alarm.ParagraphBank
 import com.focusguard.app.alarm.ParagraphDifficulty
 import com.focusguard.app.alarm.SpeechMatcher
@@ -44,6 +45,7 @@ object CoreLogicTest {
         testSpeechMatcherAndParagraphBank()
         testAlarmNextTrigger()
         testSocialGuardAndStrikeTracker()
+        testExternalAlarmDetector()
 
         println("\nSummary: $passed passed, $failed failed")
         if (failed > 0) {
@@ -403,5 +405,69 @@ object CoreLogicTest {
         tracker.reset("com.reddit.frontpage")
         val (sReset, _) = tracker.recordAndShouldLock("com.reddit.frontpage", t0 + 14 * 60_000L)
         check("Reset clears strikes cleanly", sReset == 1)
+    }
+
+    private fun testExternalAlarmDetector() {
+        val own = "com.focusguard.app"
+        check(
+            "Detects Google Clock firing alarm",
+            ExternalAlarmDetector.isRingingAlarmNotification(
+                pkg = "com.google.android.deskclock", ownPkg = own, isKnownClockPkg = true,
+                isAlarmCategory = true, isOngoing = true, channelId = "firing_alarms_v2",
+                title = "Morning Gym", text = "Alarm", hasDismissAction = true
+            )
+        )
+        check(
+            "Detects Samsung Clock firing alarm",
+            ExternalAlarmDetector.isRingingAlarmNotification(
+                pkg = "com.sec.android.app.clockpackage", ownPkg = own, isKnownClockPkg = true,
+                isAlarmCategory = true, isOngoing = true, channelId = "alarm_alert",
+                title = "6:30 AM", text = "Wake up", hasDismissAction = false
+            )
+        )
+        check(
+            "Ignores own FocusGuard alarm",
+            !ExternalAlarmDetector.isRingingAlarmNotification(
+                pkg = own, ownPkg = own, isKnownClockPkg = true,
+                isAlarmCategory = true, isOngoing = true, channelId = "fg_voice_alarm",
+                title = "Wake up", text = "Read paragraph", hasDismissAction = true
+            )
+        )
+        check(
+            "Ignores upcoming alarm pre-alert",
+            !ExternalAlarmDetector.isRingingAlarmNotification(
+                pkg = "com.google.android.deskclock", ownPkg = own, isKnownClockPkg = true,
+                isAlarmCategory = false, isOngoing = false, channelId = "upcoming_alarms",
+                title = "Upcoming alarm", text = "6:30 AM - Dismiss now", hasDismissAction = true
+            )
+        )
+        check(
+            "Ignores snoozed notification",
+            !ExternalAlarmDetector.isRingingAlarmNotification(
+                pkg = "com.google.android.deskclock", ownPkg = own, isKnownClockPkg = true,
+                isAlarmCategory = false, isOngoing = false, channelId = "alarms",
+                title = "Snoozed until 6:40 AM", text = "Wake up", hasDismissAction = true
+            )
+        )
+        check(
+            "Ignores countdown timer",
+            !ExternalAlarmDetector.isRingingAlarmNotification(
+                pkg = "com.google.android.deskclock", ownPkg = own, isKnownClockPkg = true,
+                isAlarmCategory = false, isOngoing = true, channelId = "timers",
+                title = "Timer", text = "00:05:00 remaining", hasDismissAction = true
+            )
+        )
+        check(
+            "Picks Dismiss action, never Snooze",
+            ExternalAlarmDetector.findDismissActionIndex(listOf("Snooze +10m", "Dismiss")) == 1
+        )
+        check(
+            "Returns null when only Snooze present",
+            ExternalAlarmDetector.findDismissActionIndex(listOf("Snooze", "Later")) == null
+        )
+        check(
+            "Uses meaningful alarm title label",
+            ExternalAlarmDetector.pickAlarmLabel("Morning Gym", "Alarm") == "Morning Gym"
+        )
     }
 }

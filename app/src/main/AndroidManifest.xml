@@ -122,10 +122,35 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Detects ringing alarms from the phone's built-in Clock app -->
+        <service
+            android:name=".alarm.ClockAlarmListenerService"
+            android:exported="true"
+            android:label="@string/clock_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <!-- Alarm trigger receiver -->
         <receiver
             android:name=".alarm.AlarmReceiver"
             android:exported="false" />
+
+        <!-- Fallback receiver for OEM Clock apps broadcasting ALARM_ALERT -->
+        <receiver
+            android:name=".alarm.ExternalAlarmReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.android.deskclock.ALARM_ALERT" />
+                <action android:name="com.samsung.sec.android.clockpackage.alarm.ALARM_ALERT" />
+                <action android:name="com.htc.android.worldclock.ALARM_ALERT" />
+                <action android:name="com.sonyericsson.alarm.ALARM_ALERT" />
+                <action android:name="com.oppo.alarmclock.ALARM_ALERT" />
+                <action android:name="com.oneplus.deskclock.ALARM_ALERT" />
+            </intent-filter>
+        </receiver>
 
         <!-- Boot / app-update receiver to restore alarms & shield status -->
         <receiver

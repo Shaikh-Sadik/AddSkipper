@@ -42,6 +42,15 @@ object SystemSafety {
         "com.android.deskclock",
         "com.google.android.deskclock",
         "com.sec.android.app.clockpackage",
+        "com.oneplus.deskclock",
+        "com.coloros.alarmclock",
+        "com.oplus.alarmclock",
+        "com.android.BBKClock",
+        "com.miui.clock",
+        "com.android.deskclock.miui",
+        "com.huawei.deskclock",
+        "com.hihonor.deskclock",
+        "com.asus.deskclock",
         // Banking, UPI, payments, SMS & email — never lock user out of essentials
         "com.google.android.apps.nbu.paisa.user",
         "com.phonepe.app",
@@ -97,6 +106,46 @@ object SystemSafety {
         "org.telegram.messenger.web",
         "com.snapchat.android"
     )
+
+    private val KNOWN_CLOCK_APPS = setOf(
+        "com.google.android.deskclock",
+        "com.android.deskclock",
+        "com.sec.android.app.clockpackage",
+        "com.oneplus.deskclock",
+        "com.coloros.alarmclock",
+        "com.oplus.alarmclock",
+        "com.android.BBKClock",
+        "com.miui.clock",
+        "com.android.deskclock.miui",
+        "com.huawei.deskclock",
+        "com.hihonor.deskclock",
+        "com.asus.deskclock",
+        "com.sonyericsson.organizer",
+        "com.htc.android.worldclock"
+    )
+
+    fun isClockApp(pkg: String): Boolean {
+        if (pkg in KNOWN_CLOCK_APPS) return true
+        val lower = pkg.lowercase()
+        return lower.contains("deskclock") || lower.contains("alarmclock") || lower.endsWith(".clock")
+    }
+
+    fun isNotificationListenerEnabled(context: Context): Boolean {
+        val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
+        val pkgPrefix = "${context.packageName}/"
+        return flat.split(':').any { it.startsWith(pkgPrefix) }
+    }
+
+    fun openNotificationListenerSettings(context: Context) {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure {
+            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
 
     fun isSocialApp(pkg: String): Boolean {
         if (pkg in KNOWN_SOCIAL_APPS) return true

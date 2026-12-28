@@ -62,6 +62,7 @@ class AlarmDismissActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         configureLockScreenWake()
         super.onCreate(savedInstanceState)
+        isShowing = true
         binding = ActivityAlarmDismissBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -359,6 +360,7 @@ class AlarmDismissActivity : AppCompatActivity() {
     private fun completeDismiss(summary: String) {
         if (dismissed) return
         dismissed = true
+        lastDismissedAtMs = System.currentTimeMillis()
         stopListening(restoreVolume = false)
         sendServiceAction(AlarmRingingService.ACTION_STOP)
 
@@ -443,6 +445,7 @@ class AlarmDismissActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        isShowing = false
         handler.removeCallbacks(restartListenerTask)
         runCatching { speechRecognizer?.destroy() }
         speechRecognizer = null
@@ -453,5 +456,13 @@ class AlarmDismissActivity : AppCompatActivity() {
         private const val MAX_CONSECUTIVE_HARD_ERRORS = 4
         // SpeechRecognizer.ERROR_SERVER_DISCONNECTED (API 31+)
         private const val ERROR_SERVER_DISCONNECTED = 11
+
+        @Volatile
+        var isShowing: Boolean = false
+            private set
+
+        @Volatile
+        var lastDismissedAtMs: Long = 0L
+            private set
     }
 }
