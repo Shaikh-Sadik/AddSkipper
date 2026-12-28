@@ -2,6 +2,7 @@ package com.focusguard.app.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.util.concurrent.atomic.AtomicLong
 
 enum class DnsPreset(val id: String, val label: String, val primary: String, val secondary: String, val blocksAdultUpstream: Boolean) {
     CLOUDFLARE_FAMILY("cf_family", "Cloudflare Family (1.1.1.3)", "1.1.1.3", "1.0.0.3", true),
@@ -15,6 +16,10 @@ enum class DnsPreset(val id: String, val label: String, val primary: String, val
 
 class AppPrefs(context: Context) {
     private val sp: SharedPreferences = context.getSharedPreferences("focusguard_prefs", Context.MODE_PRIVATE)
+    private val adsCount = AtomicLong(sp.getLong(KEY_ADS_BLOCKED, 0L))
+    private val adultCount = AtomicLong(sp.getLong(KEY_ADULT_BLOCKED, 0L))
+    private val totalCount = AtomicLong(sp.getLong(KEY_TOTAL_QUERIES, 0L))
+    private val lastFlushMs = AtomicLong(0L)
 
     var adBlockEnabled: Boolean
         get() = sp.getBoolean(KEY_AD_BLOCK, true)
@@ -40,17 +45,14 @@ class AppPrefs(context: Context) {
         get() = DnsPreset.fromId(sp.getString(KEY_DNS_PRESET, DnsPreset.CLOUDFLARE_FAMILY.id))
         set(value) = sp.edit().putString(KEY_DNS_PRESET, value.id).apply()
 
-    var adsBlockedCount: Long
-        get() = sp.getLong(KEY_ADS_BLOCKED, 0L)
-        private set(value) = sp.edit().putLong(KEY_ADS_BLOCKED, value).apply()
+    val adsBlockedCount: Long
+        get() = adsCount.get()
 
-    var adultBlockedCount: Long
-        get() = sp.getLong(KEY_ADULT_BLOCKED, 0L)
-        private set(value) = sp.edit().putLong(KEY_ADULT_BLOCKED, value).apply()
+    val adultBlockedCount: Long
+        get() = adultCount.get()
 
-    var totalQueriesCount: Long
-        get() = sp.getLong(KEY_TOTAL_QUERIES, 0L)
-        private set(value) = sp.edit().putLong(KEY_TOTAL_QUERIES, value).apply()
+    val totalQueriesCount: Long
+        get() = totalCount.get()
 
     var lastListUpdateMs: Long
         get() = sp.getLong(KEY_LAST_LIST_UPDATE, 0L)
@@ -65,26 +67,55 @@ class AppPrefs(context: Context) {
         set(value) = sp.edit().putStringSet(KEY_CUSTOM_ALLOW, value).apply()
 
     fun incrementTotalQueries() {
-        val current = sp.getLong(KEY_TOTAL_QUERIES, 0L) + 1L
-        sp.edit().putLong(KEY_TOTAL_QUERIES, current).apply()
+        totalCount.incrementAndGet()
+        maybeFlushCounters()
     }
 
     fun incrementAdsBlocked() {
-        val current = sp.getLong(KEY_ADS_BLOCKED, 0L) + 1L
-        sp.edit().putLong(KEY_ADS_BLOCKED, current).apply()
+        adsCount.incrementAndGet()
+        maybeFlushCounters()
     }
 
     fun incrementAdultBlocked() {
-        val current = sp.getLong(KEY_ADULT_BLOCKED, 0L) + 1L
-        sp.edit().putLong(KEY_ADULT_BLOCKED, current).apply()
+        adultCount.incrementAndGet()
+        maybeFlushCounters()
+    }
+
+    fun flushCounters() {
+        lastFlushMs.set(System.currentTimeMillis())
+        sp.edit()
+            .putLong(KEY_ADS_BLOCKED, adsCount.get())
+            .putLong(KEY_ADULT_BLOCKED, adultCount.get())
+            .putLong(KEY_TOTAL_QUERIES, totalCount.get())
+            .apply()
+    }
+
+    private fun maybeFlushCounters() {
+        val now = System.currentTimeMillis()
+        val prev = lastFlushMs.get()
+        if (now - prev >= COUNTER_FLUSH_INTERVAL_MS && lastFlushMs.compareAndSet(prev, now)) {
+            sp.edit()
+                .putLong(KEY_ADS_BLOCKED, adsCount.get())
+                .putLong(KEY_ADULT_BLOCKED, adultCount.get())
+                .putLong(KEY_TOTAL_QUERIES, totalCount.get())
+                .apply()
+        }
     }
 
     fun resetCounters() {
-        sp.edit()
-            .putLong(KEY_ADS_BLOCKED, 0L)
-            .putLong(KEY_ADULT_BLOCKED, 0L)
-            .putLong(KEY_TOTAL_QUERIES, 0L)
-            .apply()
+        adsCount.set(0L)
+        adultCount.set(0L)
+        totalCount.set(0L)
+        flushCounters()
+    }
+
+    fun effectiveDnsPreset(): DnsPreset {
+        val selected = dnsPreset
+        return if (adultBlockEnabled && !selected.blocksAdultUpstream) {
+            DnsPreset.CLOUDFLARE_FAMILY
+        } else {
+            selected
+        }
     }
 
     companion object {
@@ -100,5 +131,6 @@ class AppPrefs(context: Context) {
         private const val KEY_LAST_LIST_UPDATE = "last_list_update_ms"
         private const val KEY_CUSTOM_BLOCK = "custom_blocked_domains"
         private const val KEY_CUSTOM_ALLOW = "custom_allowed_domains"
+        private const val COUNTER_FLUSH_INTERVAL_MS = 2_000L
     }
 }

@@ -248,15 +248,7 @@ class AdBlockVpnService : VpnService() {
         }
     }
 
-    private fun activePreset(): DnsPreset {
-        val selected = prefs.dnsPreset
-        // Keep adult protection strong if Adult Block is enabled
-        return if (prefs.adultBlockEnabled && !selected.blocksAdultUpstream) {
-            DnsPreset.CLOUDFLARE_FAMILY
-        } else {
-            selected
-        }
-    }
+    private fun activePreset(): DnsPreset = prefs.effectiveDnsPreset()
 
     private fun queryUpstreamBytes(payload: ByteArray, preset: DnsPreset): ByteArray? {
         if (payload.size < 2) return null
@@ -367,6 +359,7 @@ class AdBlockVpnService : VpnService() {
             return
         }
         isRunning = false
+        prefs.flushCounters()
         closeVpnInterfaceOnce()
         readerThread?.interrupt()
         readerThread = null
@@ -388,6 +381,7 @@ class AdBlockVpnService : VpnService() {
     override fun onDestroy() {
         running.set(false)
         isRunning = false
+        prefs.flushCounters()
         closeVpnInterfaceOnce()
         workerPool.shutdownNow()
         sendStatusBroadcast()

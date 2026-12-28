@@ -188,15 +188,15 @@ class BlocklistStore(private val context: Context) {
         fun parseHostsLine(rawLine: String): String? {
             val noComment = rawLine.substringBefore('#').trim()
             if (noComment.isEmpty()) return null
-            val candidate = if (noComment.startsWith("0.0.0.0") || noComment.startsWith("127.0.0.1") || noComment.startsWith("::1")) {
-                val parts = noComment.split(Regex("\\s+"))
+            val parts = noComment.split(Regex("\\s+"))
+            val candidate = if (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::1") {
                 if (parts.size < 2) return null
                 parts[1]
             } else if (noComment.startsWith("||") && noComment.contains("^")) {
                 // Adblock-style simple rule support: ||example.com^
                 noComment.removePrefix("||").substringBefore('^')
             } else {
-                noComment.split(Regex("\\s+"))[0]
+                parts[0]
             }
             return normalizeDomain(candidate)
         }

@@ -174,13 +174,13 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     private fun showLockOverlay(entry: AppLockEntry) {
+        // Always push the locked app out of view right away, even during overlay launch debounce
+        performGlobalAction(GLOBAL_ACTION_HOME)
+
         val now = System.currentTimeMillis()
-        if (entry.packageName == lastLockedPkg && now - lastLockOverlayMs < 1200L) return
+        if (entry.packageName == lastLockedPkg && now - lastLockOverlayMs < 600L) return
         lastLockedPkg = entry.packageName
         lastLockOverlayMs = now
-
-        // First push the offending app out of view
-        performGlobalAction(GLOBAL_ACTION_HOME)
 
         val intent = Intent(this, LockOverlayActivity::class.java).apply {
             addFlags(

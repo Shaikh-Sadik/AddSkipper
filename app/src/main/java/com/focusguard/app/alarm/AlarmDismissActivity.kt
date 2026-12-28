@@ -126,6 +126,8 @@ class AlarmDismissActivity : AppCompatActivity() {
                 targetTokens = SpeechMatcher.tokenize(paragraph)
                 wordRanges = computeWordRanges(paragraph)
                 matchedIndices = emptySet()
+                binding.etFallbackType.setText("")
+                binding.tvFallbackError.visibility = View.GONE
                 renderParagraphProgress()
                 updateProgressUi(0)
             } else {

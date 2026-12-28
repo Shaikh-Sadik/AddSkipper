@@ -202,6 +202,7 @@ object CoreLogicTest {
 
     private fun testBlocklistParsingAndMatching() {
         check("Parse hosts line 0.0.0.0", BlocklistStore.parseHostsLine("0.0.0.0 Ads.DoubleClick.Net # comment") == "ads.doubleclick.net")
+        check("Domain starting with 0.0.0.0 not dropped", BlocklistStore.parseHostsLine("0.0.0.0.example.com") == "0.0.0.0.example.com")
         check("Parse adblock rule", BlocklistStore.parseHostsLine("||popads.net^") == "popads.net")
         check("Normalize strips scheme/path/port", BlocklistStore.normalizeDomain("https://Sub.Example.COM:8443/a?b=1") == "sub.example.com")
         check("Reject invalid domain", BlocklistStore.normalizeDomain("not a domain") == null)

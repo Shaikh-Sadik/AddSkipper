@@ -15,6 +15,10 @@ import com.focusguard.app.core.SystemSafety
 import com.focusguard.app.databinding.ActivityMainBinding
 import com.focusguard.app.dns.AdBlockVpnService
 
+interface RefreshableFragment {
+    fun refreshUiState()
+}
+
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
@@ -114,6 +118,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshCurrentFragment() {
         val current: Fragment? = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
-        current?.onResume()
+        if (current != null && current.isAdded && current.view != null && current is RefreshableFragment) {
+            current.refreshUiState()
+        }
     }
 }

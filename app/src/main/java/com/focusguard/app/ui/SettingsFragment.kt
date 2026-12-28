@@ -121,6 +121,18 @@ class SettingsFragment : Fragment() {
     private fun refreshMeta() {
         val ctx = requireContext()
         val app = requireActivity().application as FocusGuardApp
+        binding.swSafeSearch.setOnCheckedChangeListener(null)
+        binding.swAutoLock.setOnCheckedChangeListener(null)
+        binding.swSafeSearch.isChecked = app.prefs.safeSearchEnabled
+        binding.swAutoLock.isChecked = app.prefs.lockBrowsersOnAdultSearch
+        val act = requireActivity() as MainActivity
+        binding.swSafeSearch.setOnCheckedChangeListener { _, checked ->
+            app.prefs.safeSearchEnabled = checked
+            act.notifyVpnRefresh()
+        }
+        binding.swAutoLock.setOnCheckedChangeListener { _, checked ->
+            app.prefs.lockBrowsersOnAdultSearch = checked
+        }
         binding.tvDnsPresetValue.text = app.prefs.dnsPreset.label
         binding.tvBlocklistCounts.text =
             "Loaded: ${app.blocklist.adDomainCount} ad domains • ${app.blocklist.adultDomainCount} adult domains"

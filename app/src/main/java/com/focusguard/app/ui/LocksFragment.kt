@@ -24,6 +24,7 @@ class LocksFragment : Fragment() {
     private lateinit var lockAdapter: LockedAppAdapter
     private lateinit var eventAdapter: EventLogAdapter
     private var currentFilter: EventType? = null
+    private var lastEventSignature: String = ""
     private val handler = Handler(Looper.getMainLooper())
 
     private val ticker = object : Runnable {
@@ -96,9 +97,13 @@ class LocksFragment : Fragment() {
         binding.rvLockedApps.visibility = if (locks.isEmpty()) View.GONE else View.VISIBLE
 
         val events = app.eventLogs.list(currentFilter)
-        eventAdapter.submit(events)
-        binding.tvNoEvents.visibility = if (events.isEmpty()) View.VISIBLE else View.GONE
-        binding.rvEvents.visibility = if (events.isEmpty()) View.GONE else View.VISIBLE
+        val sig = "${currentFilter?.name ?: "ALL"}:${events.size}:${events.firstOrNull()?.timestampMs ?: 0L}"
+        if (sig != lastEventSignature) {
+            lastEventSignature = sig
+            eventAdapter.submit(events)
+            binding.tvNoEvents.visibility = if (events.isEmpty()) View.VISIBLE else View.GONE
+            binding.rvEvents.visibility = if (events.isEmpty()) View.GONE else View.VISIBLE
+        }
     }
 
     private fun showDomainsDialog() {

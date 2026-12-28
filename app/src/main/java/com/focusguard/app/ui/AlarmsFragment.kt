@@ -18,7 +18,7 @@ import com.focusguard.app.databinding.FragmentAlarmsBinding
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Calendar
 
-class AlarmsFragment : Fragment() {
+class AlarmsFragment : Fragment(), RefreshableFragment {
 
     private var _binding: FragmentAlarmsBinding? = null
     private val binding get() = _binding!!
@@ -70,6 +70,11 @@ class AlarmsFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        refreshUiState()
+    }
+
+    override fun refreshUiState() {
+        if (_binding == null || !isAdded) return
         val hasMic = SystemSafety.isMicGranted(requireContext())
         binding.bannerAlarmWarning.visibility = if (hasMic) View.GONE else View.VISIBLE
         refreshList()
@@ -84,11 +89,13 @@ class AlarmsFragment : Fragment() {
 
     private fun showAlarmDialog(existing: AlarmItem?) {
         val dialogBinding = DialogAlarmEditBinding.inflate(layoutInflater)
-        val cal = Calendar.getInstance()
+        val cal = Calendar.getInstance().apply {
+            if (existing == null) add(Calendar.MINUTE, 5)
+        }
 
         dialogBinding.timePicker.setIs24HourView(false)
         dialogBinding.timePicker.hour = existing?.hour ?: cal.get(Calendar.HOUR_OF_DAY)
-        dialogBinding.timePicker.minute = existing?.minute ?: ((cal.get(Calendar.MINUTE) + 5) % 60)
+        dialogBinding.timePicker.minute = existing?.minute ?: cal.get(Calendar.MINUTE)
         dialogBinding.etAlarmLabel.setText(existing?.label ?: "Morning Wake-Up")
 
         val dayChecks = listOf(

@@ -31,15 +31,27 @@ object BlocklistUpdater {
         adsUrl: String = DEFAULT_ADS_URL,
         adultUrl: String = DEFAULT_ADULT_URL
     ): UpdateResult = withContext(Dispatchers.IO) {
-        val adsCount = runCatching { downloadAndSave(adsUrl, store.extraAdsFile()) }
-            .getOrElse { return@withContext UpdateResult(0, 0, "Ad list update failed: ${it.message}") }
+        val adsTarget = store.extraAdsFile()
+        val adultTarget = store.extraAdultFile()
+        val adsTmp = File(adsTarget.parentFile, "${adsTarget.name}.tmp")
+        val adultTmp = File(adultTarget.parentFile, "${adultTarget.name}.tmp")
 
-        val adultCount = runCatching { downloadAndSave(adultUrl, store.extraAdultFile()) }
-            .getOrElse { return@withContext UpdateResult(adsCount, 0, "Adult list update failed: ${it.message}") }
+        try {
+            val adsCount = runCatching { downloadToTemp(adsUrl, adsTmp) }
+                .getOrElse { return@withContext UpdateResult(0, 0, "Ad list update failed: ${it.message}") }
 
-        store.loadAll()
-        prefs.lastListUpdateMs = System.currentTimeMillis()
-        UpdateResult(adsCount, adultCount, null)
+            val adultCount = runCatching { downloadToTemp(adultUrl, adultTmp) }
+                .getOrElse { return@withContext UpdateResult(0, 0, "Adult list update failed: ${it.message}") }
+
+            commitTempFile(adsTmp, adsTarget)
+            commitTempFile(adultTmp, adultTarget)
+            store.loadAll()
+            prefs.lastListUpdateMs = System.currentTimeMillis()
+            UpdateResult(adsCount, adultCount, null)
+        } finally {
+            if (adsTmp.exists()) adsTmp.delete()
+            if (adultTmp.exists()) adultTmp.delete()
+        }
     }
 
     fun clearDownloadedLists(store: BlocklistStore, prefs: AppPrefs) {
@@ -49,7 +61,7 @@ object BlocklistUpdater {
         store.loadAll()
     }
 
-    private fun downloadAndSave(urlString: String, target: File): Int {
+    private fun downloadToTemp(urlString: String, tmp: File): Int {
         val url = URL(urlString.trim())
         if (!url.protocol.equals("https", ignoreCase = true)) {
             throw IllegalArgumentException("Only HTTPS blocklist URLs are allowed")
@@ -62,7 +74,6 @@ object BlocklistUpdater {
             setRequestProperty("User-Agent", "FocusGuard/1.0 (Android)")
         }
 
-        val tmp = File(target.parentFile, "${target.name}.tmp")
         try {
             val code = conn.responseCode
             if (code !in 200..299) {
@@ -96,15 +107,19 @@ object BlocklistUpdater {
                     writer.newLine()
                 }
             }
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
             return parsed.size
-        } finally {
+        } catch (e: Exception) {
             if (tmp.exists()) tmp.delete()
+            throw e
+        } finally {
             conn.disconnect()
+        }
+    }
+
+    private fun commitTempFile(tmp: File, target: File) {
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
         }
     }
 }
